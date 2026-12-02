@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/widgets/rutana_app_bar.dart';
+
 import '../../clients/presentation/clients_screen.dart';
 import '../../fleet/data/fleet_repository.dart';
 import '../../iam/data/company_members_repository.dart';
@@ -328,16 +330,7 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
           'Route ${_trip.id}',
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.person_outline),
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Perfil de usuario')),
-              );
-            },
-          ),
-        ],
+        actions: const [ProfileAction()],
       ),
       body: Column(
         children: [

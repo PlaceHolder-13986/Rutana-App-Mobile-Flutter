@@ -1,4 +1,3 @@
-
 class User {
   final int? id;
   final String fullName;
@@ -41,7 +40,7 @@ class User {
       phone: map['phone'] as String? ?? '',
       company: map['company'] as String? ?? '',
       ruc: map['ruc'] as String? ?? '',
-      password: map['password'] as String,
+      password: map['password'] as String? ?? '',
       role: map['role'] as String,
     );
   }
