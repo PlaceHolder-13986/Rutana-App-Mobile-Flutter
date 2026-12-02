@@ -81,9 +81,39 @@ class CompanyMembersRepository {
     if (member == null) return;
     final previous = company.members[member.email];
     if (previous == null || !previous.hasAccount) {
-      company.demoEmails.remove(member.email);
-      company.members[member.email] = member;
+      final wasDemo = company.demoEmails.remove(member.email);
+      company.members[member.email] = previous == null || wasDemo
+          ? member
+          : _withProfile(previous, user);
     }
+  }
+
+  CompanyMember _withProfile(CompanyMember previous, User user) =>
+      CompanyMember(
+        email: previous.email,
+        name: user.fullName,
+        phone: user.phone,
+        role: previous.role,
+        active: previous.active,
+        hasAccount: true,
+        joinedAt: previous.joinedAt,
+      );
+
+  DateTime? ownJoinedAt(User actor) {
+    if (!CompanyAccess.canRead(actor)) return null;
+    final company = _companies[CompanyAccess.company(actor)];
+    return company?.members[CompanyAccess.email(actor.email)]?.joinedAt;
+  }
+
+  void updateOwnProfile(User actor) {
+    if (!CompanyAccess.canRead(actor)) return;
+    final company = _company(actor);
+    _import(company, actor);
+    final email = CompanyAccess.email(actor.email);
+    final previous = company.members[email];
+    if (previous != null)
+      company.members[email] = _withProfile(previous, actor);
+    revision.value++;
   }
 
   List<CompanyMember> members(User actor) {
