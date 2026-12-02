@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../clients/presentation/clients_screen.dart';
+import '../../incidents/presentation/incidents_screen.dart';
 import '../../iam/domain/user.dart';
 import '../../iam/domain/company_access.dart';
 import '../../iam/data/company_members_repository.dart';
@@ -88,7 +89,15 @@ class _HomeScreenState extends State<HomeScreen> {
               ? ClientsScreen(user: user)
               : _selected == 4
               ? UserManagementScreen(user: user)
-              : _buildComingSoon(option),
+              : IncidentsScreen(
+                  user: user,
+                  openTrip: (context, user, trip) => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => TripDetail(user: user, trip: trip),
+                    ),
+                  ),
+                ),
         );
       },
     );
@@ -233,19 +242,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildComingSoon(MenuOption option) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(option.icon, size: 64, color: AppColors.gray),
-          const SizedBox(height: 16),
-          const Text('Coming soon', style: TextStyle(fontSize: 22)),
-        ],
-      ),
     );
   }
 }
