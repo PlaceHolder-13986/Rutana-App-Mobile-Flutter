@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../domain/company_access.dart';
+import '../domain/account_session.dart';
 
 import '../../routes/app_routes.dart';
 import '../../shared/theme/app_colors.dart';
@@ -68,11 +69,9 @@ class _LoginScreenState extends State<LoginScreen> {
           .timeout(const Duration(seconds: 15));
       if (!mounted) return;
       if (user != null) {
-        Navigator.pushReplacementNamed(
-          context,
-          AppRoutes.home,
-          arguments: user,
-        );
+        _passwordController.clear();
+        AccountSession.instance.start(user);
+        Navigator.pushReplacementNamed(context, AppRoutes.home);
       } else {
         setState(() => _error = 'Incorrect email or password');
       }
