@@ -65,6 +65,29 @@ class TripRepository {
             [Cargo('Boxes', 15)],
           ),
         ];
+      final ventanilla = t.stops.last;
+      final reportedAt = DateTime.now().toUtc();
+      const author = 'Coordinador demo';
+      t.incidents.add(
+        TripIncident(
+          IncidentType.damage.label,
+          'Se detectaron dos cajas con el embalaje dañado en Ventanilla.',
+          ventanilla.site,
+          id: 'INC-${t.id}-DEMO',
+          stopId: ventanilla.id,
+          severity: IncidentSeverity.high,
+          author: author,
+          plate: t.plate,
+          driver: t.driver,
+          occurredAt: reportedAt.subtract(const Duration(minutes: 30)),
+          reportedAt: reportedAt,
+          location: ventanilla.address,
+          deliveryContext: '15 cajas programadas en Ventanilla.',
+          history: List.unmodifiable([
+            IncidentEvent(IncidentAction.report, author, reportedAt),
+          ]),
+        ),
+      );
       return [t];
     });
     return trips.where((t) => canView(u, t)).toList();
@@ -110,6 +133,7 @@ class TripRepository {
     if (i < 0) {
       list.add(t);
     } else {
+      t.incidents = list[i].incidents;
       list[i] = t;
     }
   }
@@ -352,6 +376,12 @@ class TripRepository {
 
   void report(User u, Trip t, TripIncident incident) {
     check(u, t);
+    final canonical = _companies[company(u)]
+        ?.where((trip) => trip.id == t.id)
+        .firstOrNull;
+    if (!identical(t, canonical) || incident.id != null) {
+      throw StateError('El viaje o el reporte histórico no es válido.');
+    }
     if (incident.type.isEmpty || incident.description.trim().isEmpty) {
       throw StateError('Type and description required.');
     }

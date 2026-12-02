@@ -23,7 +23,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _rucController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  String _role = '';          // 'Administrator' o 'Driver'
+  final String _role = 'Driver'; // Registro exclusivo para Conductores (Driver)
   bool _acceptTerms = false;
   bool _showPassword = false;
   bool _loading = false;
@@ -40,10 +40,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-
   String? _validate() {
     final email = _emailController.text.trim();
-    if (_role.isEmpty) return 'Select Administrator or Driver';
     if (_nameController.text.trim().isEmpty ||
         email.isEmpty ||
         _phoneController.text.isEmpty ||
@@ -84,7 +82,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     setState(() => _loading = false);
 
     if (saved) {
-
       Navigator.pop(context, email);
     } else {
       setState(() => _error = 'This email is already registered');
@@ -92,13 +89,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   void _showTerms() {
-
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Terms and conditions'),
         content: const SingleChildScrollView(
-
           child: Text(
             'By creating an account in Rutana you agree to use the application only '
                 'for the planning and management of delivery routes of your company.\n\n'
@@ -126,16 +121,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Widget _field(
-      TextEditingController controller,
-      String label,
-      String hint, {
-        TextInputType keyboard = TextInputType.text,
-        int? maxDigits,
-      }) {
+    TextEditingController controller,
+    String label,
+    String hint, {
+    TextInputType keyboard = TextInputType.text,
+    int? maxDigits,
+  }) {
     return TextField(
       controller: controller,
       keyboardType: keyboard,
-
       inputFormatters: maxDigits == null
           ? null
           : [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(maxDigits)],
@@ -162,36 +156,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 28, color: AppColors.navyDark),
                   ),
-                  const SizedBox(height: 16),
-
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _RoleCard(
-                          title: 'Administrator',
-                          icon: Icons.badge_outlined,
-                          selected: _role == 'Administrator',
-                          onTap: () => setState(() {
-                            _role = 'Administrator';
-                            _error = '';
-                          }),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _RoleCard(
-                          title: 'Driver',
-                          icon: Icons.directions_car_outlined,
-                          selected: _role == 'Driver',
-                          onTap: () => setState(() {
-                            _role = 'Driver';
-                            _error = '';
-                          }),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Driver Account Registration',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14, color: AppColors.gray, fontWeight: FontWeight.w500),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 20),
 
                   _field(_nameController, 'Full Name', 'Juan Pérez'),
                   const SizedBox(height: 16),
@@ -283,48 +254,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ],
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RoleCard extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _RoleCard({
-    required this.title,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        height: 110,
-        decoration: BoxDecoration(
-
-          color: selected ? const Color(0xFFFFF7CC) : Colors.white,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? AppColors.navyDark : AppColors.gray,
-            width: selected ? 2 : 1,
-          ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 48, color: AppColors.navyDark),
-            const SizedBox(height: 8),
-            Text(title, style: const TextStyle(color: AppColors.navyDark, fontWeight: FontWeight.w600)),
           ],
         ),
       ),
