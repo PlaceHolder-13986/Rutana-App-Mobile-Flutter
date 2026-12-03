@@ -14,7 +14,7 @@ class CompanyMembersRepository {
   );
 
   CompanyMembersRepository(this._loadAccounts, {DateTime Function()? now})
-      : _now = now ?? DateTime.now;
+    : _now = now ?? DateTime.now;
 
   final Future<List<User>> Function(User) _loadAccounts;
   final DateTime Function() _now;
@@ -22,6 +22,28 @@ class CompanyMembersRepository {
   final revision = ValueNotifier(0);
 
   static final emailPattern = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
+
+  void updateOwnProfile(User user) {
+    final role = CompanyAccess.role(user);
+    if (role == null) return;
+    final company = _companies.putIfAbsent(
+      CompanyAccess.company(user),
+      _Memberships.new,
+    );
+    final email = CompanyAccess.email(user.email);
+    final member = company.members[email];
+    company.members[email] = CompanyMember(
+      email: member?.email ?? email,
+      name: user.fullName,
+      phone: user.phone,
+      userId: user.id,
+      role: member?.role ?? role,
+      active: member?.active ?? user.isActive,
+      hasAccount: true,
+      joinedAt: member?.joinedAt,
+    );
+    revision.value++;
+  }
 
   _Memberships _company(User actor) {
     final key = CompanyAccess.company(actor);
@@ -93,9 +115,9 @@ class CompanyMembersRepository {
     final accountsFuture = _loadAccounts(actor);
     final invitationsFuture = CompanyAccess.canManage(actor)
         ? ApiClient.instance.getList(
-      'api/v1/invitations/organization',
-      authenticated: true,
-    )
+            'api/v1/invitations/organization',
+            authenticated: true,
+          )
         : Future.value(<Map<String, dynamic>>[]);
     final results = await Future.wait<Object>([
       accountsFuture,
@@ -150,11 +172,11 @@ class CompanyMembersRepository {
   }
 
   String staffLabel(
-      User actor,
-      String email,
-      CompanyRole assignmentRole, {
-        bool history = false,
-      }) {
+    User actor,
+    String email,
+    CompanyRole assignmentRole, {
+    bool history = false,
+  }) {
     if (email.isEmpty || !CompanyAccess.canRead(actor)) return email;
     final member = _company(actor).members[CompanyAccess.email(email)];
     if (member == null) return email;
@@ -173,7 +195,7 @@ class CompanyMembersRepository {
       return 'Este correo ya pertenece a la empresa. Revisa su acceso en Usuarios.';
     }
     if (company.invitations.values.any(
-          (i) => i.email == email && status(i) == InvitationStatus.pending,
+      (i) => i.email == email && status(i) == InvitationStatus.pending,
     )) {
       return 'Ya existe una invitación pendiente para este correo.';
     }
@@ -181,11 +203,11 @@ class CompanyMembersRepository {
   }
 
   Future<void> invite(
-      User actor,
-      String email,
-      CompanyRole role,
-      String name,
-      ) async {
+    User actor,
+    String email,
+    CompanyRole role,
+    String name,
+  ) async {
     requireAdmin(actor);
     await refresh(actor);
     final error = invitationError(actor, email);
@@ -206,10 +228,10 @@ class CompanyMembersRepository {
   }
 
   Future<void> resolveInvitation(
-      User actor,
-      String id, {
-        required bool accept,
-      }) async {
+    User actor,
+    String id, {
+    required bool accept,
+  }) async {
     requireAdmin(actor);
     if (accept) {
       throw StateError(
@@ -224,11 +246,11 @@ class CompanyMembersRepository {
   }
 
   Future<void> changeAccess(
-      User actor,
-      String email,
-      CompanyRole role,
-      bool active,
-      ) async {
+    User actor,
+    String email,
+    CompanyRole role,
+    bool active,
+  ) async {
     requireAdmin(actor);
     await refresh(actor);
     requireAdmin(actor);
@@ -250,8 +272,8 @@ class CompanyMembersRepository {
     if (member.active &&
         (!active || role != member.role) &&
         !company.members.values.any(
-              (m) =>
-          m.email != key && m.active && m.role == CompanyRole.administrator,
+          (m) =>
+              m.email != key && m.active && m.role == CompanyRole.administrator,
         )) {
       throw StateError(
         'La empresa debe conservar al menos un administrador activo.',
@@ -262,14 +284,14 @@ class CompanyMembersRepository {
           .assignments(actor)
           .where(
             (t) =>
-        (CompanyAccess.email(t.driver) == key &&
-            (!active || role != CompanyRole.driver)) ||
-            ((t.assignedTeam?.helpers.any(
-                  (h) => CompanyAccess.email(h) == key,
-            ) ??
-                false) &&
-                (!active || role != CompanyRole.helper)),
-      )
+                (CompanyAccess.email(t.driver) == key &&
+                    (!active || role != CompanyRole.driver)) ||
+                ((t.assignedTeam?.helpers.any(
+                          (h) => CompanyAccess.email(h) == key,
+                        ) ??
+                        false) &&
+                    (!active || role != CompanyRole.helper)),
+          )
           .firstOrNull;
       if (trip != null) {
         throw StateError(
@@ -280,12 +302,12 @@ class CompanyMembersRepository {
           .crews(actor)
           .where(
             (c) =>
-        c.active &&
-            ((CompanyAccess.email(c.driver) == key &&
-                (!active || role != CompanyRole.driver)) ||
-                (c.helpers.any((h) => CompanyAccess.email(h) == key) &&
-                    (!active || role != CompanyRole.helper))),
-      )
+                c.active &&
+                ((CompanyAccess.email(c.driver) == key &&
+                        (!active || role != CompanyRole.driver)) ||
+                    (c.helpers.any((h) => CompanyAccess.email(h) == key) &&
+                        (!active || role != CompanyRole.helper))),
+          )
           .firstOrNull;
       if (team != null) {
         throw StateError(
