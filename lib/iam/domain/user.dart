@@ -91,4 +91,27 @@ class User {
       isActive: json['isActive'] as bool? ?? true,
     );
   }
+
+  User copyWith({
+    String? fullName,
+    String? phone,
+    String? company,
+    String? ruc,
+    String? role,
+    String? token,
+    int? organizationId,
+    bool? isActive,
+  }) => User(
+    id: id,
+    fullName: fullName ?? this.fullName,
+    email: email,
+    phone: phone ?? this.phone,
+    company: company ?? this.company,
+    ruc: ruc ?? this.ruc,
+    password: '',
+    role: role ?? this.role,
+    token: token ?? this.token,
+    organizationId: organizationId ?? this.organizationId,
+    isActive: isActive ?? this.isActive,
+  );
 }

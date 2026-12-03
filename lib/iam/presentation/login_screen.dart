@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../routes/app_routes.dart';
+import '../domain/account_session.dart';
 import '../../shared/network/api_client.dart';
 import '../../shared/theme/app_colors.dart';
 import '../../shared/widgets/rutana_header.dart';
@@ -58,6 +59,7 @@ class _LoginScreenState extends State<LoginScreen> {
           .timeout(const Duration(seconds: 15));
       if (!mounted) return;
       if (user != null) {
+        AccountSession.instance.start(user);
         Navigator.pushReplacementNamed(
           context,
           AppRoutes.home,
