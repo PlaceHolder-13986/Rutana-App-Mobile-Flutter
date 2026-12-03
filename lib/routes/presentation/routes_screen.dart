@@ -6,6 +6,7 @@ import '../../iam/data/company_members_repository.dart';
 import '../../iam/domain/company_access.dart';
 import '../domain/trip.dart';
 import '../data/trip_repository.dart';
+import '../data/incident_repository.dart';
 import '../data/client_location_repository.dart';
 import '../domain/client_location.dart';
 import 'route_planning_screen.dart';
@@ -658,7 +659,20 @@ class TripDetail extends StatefulWidget {
 
 class _TripDetailState extends State<TripDetail> {
   final repo = TripRepository.instance;
+  late Future<List<TripIncident>> _incidents;
   Trip get t => widget.trip;
+
+  @override
+  void initState() {
+    super.initState();
+    _incidents = _loadIncidents();
+  }
+
+  Future<List<TripIncident>> _loadIncidents() async =>
+      (await IncidentRepository.instance.list(widget.user))
+          .where((incident) => incident.routeId == t.id)
+          .toList()
+        ..sort((a, b) => b.reportedAt.compareTo(a.reportedAt));
 
   String? _catalogStatus(ClientLocation location) =>
       ClientLocationRepository.instance.inactiveReason(widget.user, location);
@@ -866,17 +880,38 @@ class _TripDetailState extends State<TripDetail> {
             ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                if (operate) button('Report incident', incident),
-                if (t.incidents.isEmpty) const Text('No incidents reported.'),
-                for (final e in t.incidents)
-                  Card(
-                    child: ListTile(
-                      title: Text(e.type),
-                      subtitle: Text(
-                        '${e.stop ?? 'Whole route'}\n${e.description}',
-                      ),
-                    ),
-                  ),
+                if (repo.canReportIncident(widget.user, t))
+                  button('Report incident', incident),
+                FutureBuilder<List<TripIncident>>(
+                  future: _incidents,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return Text(
+                        'Could not load incidents: ${snapshot.error}',
+                      );
+                    }
+                    final incidents = snapshot.requireData;
+                    if (incidents.isEmpty) {
+                      return const Text('No incidents reported.');
+                    }
+                    return Column(
+                      children: [
+                        for (final e in incidents)
+                          Card(
+                            child: ListTile(
+                              title: Text(e.type),
+                              subtitle: Text(
+                                '${e.stop ?? 'Whole route'}\n${e.description}\n${e.reporterName} · ${e.reportedAt.toLocal()}',
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
               ],
             ),
           ],
@@ -1069,13 +1104,15 @@ class _TripDetailState extends State<TripDetail> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => act(() {
-              repo.report(
+            onPressed: () => act(() async {
+              await repo.report(
                 widget.user,
                 t,
                 TripIncident(type, description, stop),
               );
-              Navigator.pop(dialog);
+              if (!mounted) return;
+              setState(() => _incidents = _loadIncidents());
+              if (dialog.mounted) Navigator.pop(dialog);
             }),
             child: const Text('Report'),
           ),

@@ -4,11 +4,12 @@ import '../../iam/data/company_members_repository.dart';
 import '../../fleet/data/fleet_repository.dart';
 import '../../shared/network/api_client.dart';
 import '../domain/trip.dart';
+import 'incident_repository.dart';
 import 'client_location_repository.dart';
 
 class TripRepository {
   TripRepository({ApiClient? apiClient})
-      : _api = apiClient ?? ApiClient.instance;
+    : _api = apiClient ?? ApiClient.instance;
 
   static final instance = TripRepository();
   final ApiClient _api;
@@ -47,20 +48,25 @@ class TripRepository {
 
   bool canOperate(User u, Trip t) =>
       t.company == company(u) &&
-          (CompanyAccess.canManage(u) ||
-              (CompanyAccess.role(u) == CompanyRole.driver &&
-                  _sameEmail(t.driver, u.email)));
+      (CompanyAccess.canManage(u) ||
+          (CompanyAccess.role(u) == CompanyRole.driver &&
+              _sameEmail(t.driver, u.email)));
 
   bool _sameEmail(String a, String b) =>
       CompanyAccess.email(a) == CompanyAccess.email(b);
 
   bool canView(User u, Trip t) =>
       t.company == company(u) &&
-          (canPlan(u) ||
-              canOperate(u, t) ||
-              (CompanyAccess.role(u) == CompanyRole.helper &&
-                  (t.assignedTeam?.helpers.any((h) => _sameEmail(h, u.email)) ??
-                      false)));
+      (canPlan(u) ||
+          canOperate(u, t) ||
+          (CompanyAccess.role(u) == CompanyRole.helper &&
+              (t.assignedTeam?.helpers.any((h) => _sameEmail(h, u.email)) ??
+                  false)));
+
+  bool canReportIncident(User u, Trip t) =>
+      canView(u, t) &&
+      t.status != TripStatus.draft &&
+      t.status != TripStatus.completed;
 
   void check(User u, Trip t, {bool planning = false}) {
     if (company(u).isEmpty ||
@@ -71,6 +77,7 @@ class TripRepository {
   }
 
   Future<void> _refreshCatalogs(User u) async {
+    if (!canPlan(u)) return;
     await Future.wait([
       ClientLocationRepository.instance.load(u),
       CompanyMembersRepository.instance.refresh(u),
@@ -91,10 +98,12 @@ class TripRepository {
     }
     await _refreshCatalogs(u);
     final orgId = _orgId(u);
-    final draftJson = await _api.getList(
-      '/api/v1/organizations/$orgId/route-drafts',
-      authenticated: true,
-    );
+    final draftJson = canPlan(u)
+        ? await _api.getList(
+            '/api/v1/organizations/$orgId/route-drafts',
+            authenticated: true,
+          )
+        : <Map<String, dynamic>>[];
     final publishedJson = await _api.getList(
       '/api/v1/organizations/$orgId/routes',
       authenticated: true,
@@ -122,28 +131,62 @@ class TripRepository {
     trip.dispatched = json['isDispatched'] as bool? ?? false;
     trip.pendingResolution = json['pendingResolution'] as String? ?? '';
 
-    final vehicle = FleetRepository.instance
-        .vehicles(u)
-        .where((v) => v.id == trip.vehicleId)
-        .firstOrNull;
+    final vehicle = canPlan(u)
+        ? FleetRepository.instance
+              .vehicles(u)
+              .where((v) => v.id == trip.vehicleId)
+              .firstOrNull
+        : null;
     trip.plate = vehicle?.plate ?? '';
 
     final teamJson =
-    (json['teamMembers'] as List<dynamic>? ?? const <dynamic>[]);
+        (json['teamMembers'] as List<dynamic>? ?? const <dynamic>[]);
     final memberIds = teamJson
         .whereType<Map>()
         .map((m) => _id(m['userId'] ?? m['id']))
         .toSet();
-    final members = CompanyMembersRepository.instance.eligible(
+    final drivers = CompanyMembersRepository.instance.eligible(
       u,
       CompanyRole.driver,
     );
-    final driverMember = members
+    final helpers = CompanyMembersRepository.instance.eligible(
+      u,
+      CompanyRole.helper,
+    );
+    final driverMember = drivers
         .where(
           (m) => m.userId != null && memberIds.contains(m.userId.toString()),
-    )
+        )
         .firstOrNull;
-    trip.driver = driverMember?.email ?? '';
+    final currentUserIsAssigned =
+        u.id != null && memberIds.contains(u.id.toString());
+    final assignedDriver =
+        driverMember?.email ??
+        (CompanyAccess.role(u) == CompanyRole.driver && currentUserIsAssigned
+            ? u.email
+            : '');
+    final assignedHelpers = <String>[
+      ...helpers
+          .where(
+            (member) =>
+                member.userId != null &&
+                memberIds.contains(member.userId.toString()),
+          )
+          .map((member) => member.email),
+      if (CompanyAccess.role(u) == CompanyRole.helper && currentUserIsAssigned)
+        u.email,
+    ];
+    trip.driver = assignedDriver;
+    if (assignedDriver.isNotEmpty || assignedHelpers.isNotEmpty) {
+      trip.assignedTeam = Crew(
+        'route-${trip.id}',
+        company(u),
+        'Equipo asignado',
+        assignedDriver,
+        assignedHelpers,
+        true,
+      );
+    }
 
     final grouped = <String, List<Cargo>>{};
     final locationOrder = <String>[];
@@ -216,17 +259,17 @@ class TripRepository {
     return (_companies[company(u)] ?? [])
         .where(
           (t) =>
-      (CompanyAccess.role(u) != CompanyRole.helper || canView(u, t)) &&
-          t.status != TripStatus.draft &&
-          t.status != TripStatus.completed &&
-          (plate == null ||
-              FleetRepository.normalizePlate(t.plate) ==
-                  FleetRepository.normalizePlate(plate)) &&
-          (driver == null || _sameEmail(t.driver, driver)),
-    )
+              (CompanyAccess.role(u) != CompanyRole.helper || canView(u, t)) &&
+              t.status != TripStatus.draft &&
+              t.status != TripStatus.completed &&
+              (plate == null ||
+                  FleetRepository.normalizePlate(t.plate) ==
+                      FleetRepository.normalizePlate(plate)) &&
+              (driver == null || _sameEmail(t.driver, driver)),
+        )
         .toList()
       ..sort(
-            (a, b) => (a.departure ?? DateTime(2100)).compareTo(
+        (a, b) => (a.departure ?? DateTime(2100)).compareTo(
           b.departure ?? DateTime(2100),
         ),
       );
@@ -412,13 +455,13 @@ class TripRepository {
   }
 
   Future<void> deliver(
-      User u,
-      Trip t,
-      int index,
-      DeliveryResult result,
-      List<int> quantities,
-      String reason,
-      ) async {
+    User u,
+    Trip t,
+    int index,
+    DeliveryResult result,
+    List<int> quantities,
+    String reason,
+  ) async {
     check(u, t);
     if (t.status != TripStatus.inProgress) {
       throw StateError('Start the trip first.');
@@ -478,23 +521,27 @@ class TripRepository {
     );
   }
 
-  void report(User u, Trip t, TripIncident incident) {
-    throw StateError('The API does not expose route incident reporting.');
+  Future<void> report(User u, Trip t, TripIncident incident) async {
+    if (!canReportIncident(u, t)) {
+      throw StateError('No tienes permiso para reportar en este viaje.');
+    }
+    final stored = await IncidentRepository.instance.report(u, t, incident);
+    t.incidents.add(stored);
   }
 
   bool canAssignCrew(User u, Crew crew) =>
       crew.company == company(u) &&
-          crew.active &&
-          CompanyMembersRepository.instance.validStaff(
-            u,
-            crew.driver,
-            CompanyRole.driver,
-          ) &&
-          crew.helpers.every(
-                (h) => CompanyMembersRepository.instance.validStaff(
-              u,
-              h,
-              CompanyRole.helper,
-            ),
-          );
+      crew.active &&
+      CompanyMembersRepository.instance.validStaff(
+        u,
+        crew.driver,
+        CompanyRole.driver,
+      ) &&
+      crew.helpers.every(
+        (h) => CompanyMembersRepository.instance.validStaff(
+          u,
+          h,
+          CompanyRole.helper,
+        ),
+      );
 }
