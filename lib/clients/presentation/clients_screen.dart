@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../iam/domain/user.dart';
 import '../../routes/data/client_location_repository.dart';
 import '../../routes/domain/client_location.dart';
+import '../../shared/network/api_client.dart';
 import '../../shared/widgets/rutana_app_bar.dart';
 import '../domain/client.dart';
 
@@ -95,12 +96,12 @@ class _ClientsScreenState extends State<ClientsScreen> {
       }
       final clients = snapshot.requireData;
       final visible = clients.where(
-        (c) =>
-            (switch (_filter) {
-              _ClientFilter.all => true,
-              _ClientFilter.active => c.active,
-              _ClientFilter.inactive => !c.active,
-            }) &&
+            (c) =>
+        (switch (_filter) {
+          _ClientFilter.all => true,
+          _ClientFilter.active => c.active,
+          _ClientFilter.inactive => !c.active,
+        }) &&
             [
               c.legalName,
               c.tradeName,
@@ -122,7 +123,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
             ),
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
-            child: Text('Datos en memoria · se pierden al reiniciar'),
+            child: Text('Datos sincronizados con el servidor.'),
           ),
           TextField(
             controller: _search,
@@ -183,6 +184,10 @@ class _ClientsScreenState extends State<ClientsScreen> {
 String _status(bool active) => active ? 'Activo' : 'Inactivo';
 String _errorMessage(Object error) => error is StateError
     ? error.message.toString()
+    : error is ApiException
+    ? error.message
+    : error is FormatException
+    ? error.message
     : 'No se pudo completar la operación. Inténtalo de nuevo.';
 
 class _ClientDetail extends StatefulWidget {
@@ -277,8 +282,8 @@ class _ClientDetailState extends State<_ClientDetail> {
                               onPressed: _saving
                                   ? null
                                   : () => _edit(
-                                      _ClientForm(user: widget.user, client: c),
-                                    ),
+                                _ClientForm(user: widget.user, client: c),
+                              ),
                               child: const Text('Editar cliente'),
                             ),
                             OutlinedButton(
@@ -336,16 +341,16 @@ class _ClientDetailState extends State<_ClientDetail> {
                             ),
                             trailing: canEdit
                                 ? IconButton(
-                                    tooltip: 'Editar sede',
-                                    icon: const Icon(Icons.edit_outlined),
-                                    onPressed: () => _edit(
-                                      _SiteForm(
-                                        user: widget.user,
-                                        clientId: c.id,
-                                        site: site,
-                                      ),
-                                    ),
-                                  )
+                              tooltip: 'Editar sede',
+                              icon: const Icon(Icons.edit_outlined),
+                              onPressed: () => _edit(
+                                _SiteForm(
+                                  user: widget.user,
+                                  clientId: c.id,
+                                  site: site,
+                                ),
+                              ),
+                            )
                                 : null,
                           ),
                         ),
@@ -363,14 +368,14 @@ class _ClientDetailState extends State<_ClientDetail> {
 
 class _Field {
   const _Field(
-    this.label,
-    this.initial, {
-    this.validator,
-    this.keyboard,
-    this.formatters,
-    this.lines = 1,
-    this.helper,
-  });
+      this.label,
+      this.initial, {
+        this.validator,
+        this.keyboard,
+        this.formatters,
+        this.lines = 1,
+        this.helper,
+      });
 
   final String label, initial;
   final String? Function(String)? validator;
@@ -419,8 +424,8 @@ class _ClientForm extends StatelessWidget {
           c?.email ?? '',
           keyboard: TextInputType.emailAddress,
           validator: (v) =>
-              v.trim().isEmpty ||
-                  ClientLocationRepository.emailPattern.hasMatch(v.trim())
+          v.trim().isEmpty ||
+              ClientLocationRepository.emailPattern.hasMatch(v.trim())
               ? null
               : 'Ingresa un correo válido.',
         ),
@@ -457,7 +462,7 @@ class _SiteForm extends StatelessWidget {
       if (text.trim().isEmpty) return null;
       final number = _coordinate(text);
       return number != null &&
-              ClientLocationRepository.validCoordinate(number, limit)
+          ClientLocationRepository.validCoordinate(number, limit)
           ? null
           : 'Ingresa un valor entre -$limit y $limit.';
     }
