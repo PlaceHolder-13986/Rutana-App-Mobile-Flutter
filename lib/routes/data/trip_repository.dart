@@ -2,35 +2,65 @@ import '../../iam/domain/user.dart';
 import '../../iam/domain/company_access.dart';
 import '../../iam/data/company_members_repository.dart';
 import '../../fleet/data/fleet_repository.dart';
+import '../../shared/network/api_client.dart';
 import '../domain/trip.dart';
 import 'client_location_repository.dart';
 
-/// Store de Rutana. Almacena rutas en memoria durante la ejecución de la app.
 class TripRepository {
+  TripRepository({ApiClient? apiClient})
+      : _api = apiClient ?? ApiClient.instance;
+
   static final instance = TripRepository();
+  final ApiClient _api;
   final Map<String, List<Trip>> _companies = {};
-  int _sequence = 1;
 
   String company(User u) => CompanyAccess.company(u);
-
   bool canPlan(User u) => CompanyAccess.canPlan(u);
+
+  String _orgId(User u) {
+    if (u.organizationId == null) {
+      throw StateError(
+        'La sesión no contiene organizationId. No se puede consultar la API de rutas.',
+      );
+    }
+    return u.organizationId.toString();
+  }
+
+  static String _id(dynamic value) {
+    if (value == null)
+      throw const FormatException('La API devolvió un ID nulo.');
+    return '$value';
+  }
+
+  static int _int(dynamic value, String field) {
+    if (value is int) return value;
+    final parsed = int.tryParse('$value');
+    if (parsed == null)
+      throw FormatException('La API devolvió $field inválido.');
+    return parsed;
+  }
+
+  static DateTime? _date(dynamic value) {
+    if (value == null || '$value'.trim().isEmpty) return null;
+    return DateTime.tryParse('$value');
+  }
 
   bool canOperate(User u, Trip t) =>
       t.company == company(u) &&
-      (CompanyAccess.canManage(u) ||
-          (CompanyAccess.role(u) == CompanyRole.driver &&
-              _sameEmail(t.driver, u.email)));
+          (CompanyAccess.canManage(u) ||
+              (CompanyAccess.role(u) == CompanyRole.driver &&
+                  _sameEmail(t.driver, u.email)));
 
   bool _sameEmail(String a, String b) =>
       CompanyAccess.email(a) == CompanyAccess.email(b);
 
   bool canView(User u, Trip t) =>
       t.company == company(u) &&
-      (canPlan(u) ||
-          canOperate(u, t) ||
-          (CompanyAccess.role(u) == CompanyRole.helper &&
-              (t.assignedTeam?.helpers.any((h) => _sameEmail(h, u.email)) ??
-                  false)));
+          (canPlan(u) ||
+              canOperate(u, t) ||
+              (CompanyAccess.role(u) == CompanyRole.helper &&
+                  (t.assignedTeam?.helpers.any((h) => _sameEmail(h, u.email)) ??
+                      false)));
 
   void check(User u, Trip t, {bool planning = false}) {
     if (company(u).isEmpty ||
@@ -40,57 +70,143 @@ class TripRepository {
     }
   }
 
+  Future<void> _refreshCatalogs(User u) async {
+    await Future.wait([
+      ClientLocationRepository.instance.load(u),
+      CompanyMembersRepository.instance.refresh(u),
+      _refreshFleet(u),
+    ]);
+  }
+
+  Future<void> _refreshFleet(User u) async {
+    await Future.wait([
+      FleetRepository.instance.refreshVehicles(u),
+      FleetRepository.instance.refreshCrews(u),
+    ]);
+  }
+
   Future<List<Trip>> list(User u) async {
-    final key = company(u);
     if (!CompanyAccess.canRead(u)) {
       throw StateError('No tienes acceso a esta empresa.');
     }
-    final trips = _companies.putIfAbsent(key, () {
-      final t = Trip('RT-${_sequence++}', key)
-        ..name = 'Ate – Callao – Ventanilla'
-        ..origin = 'Ate warehouse, Lima'
-        ..departure = DateTime.now().add(const Duration(days: 1))
-        ..plate = 'ABC-123'
-        ..driver = CompanyAccess.role(u) == CompanyRole.driver
-            ? u.email
-            : 'driver@demo.pe'
-        ..stops = [
-          Stop('Callao', 'Av. Argentina, Callao', 'Dispatch · 999111222', [
-            Cargo('Boxes', 25),
-          ]),
-          Stop(
-            'Ventanilla',
-            'Av. Néstor Gambetta, Ventanilla',
-            'Reception · 999333444',
-            [Cargo('Boxes', 15)],
-          ),
-        ];
-      final ventanilla = t.stops.last;
-      final reportedAt = DateTime.now().toUtc();
-      const author = 'Coordinador demo';
-      t.incidents.add(
-        TripIncident(
-          IncidentType.damage.label,
-          'Se detectaron dos cajas con el embalaje dañado en Ventanilla.',
-          ventanilla.site,
-          id: 'INC-${t.id}-DEMO',
-          stopId: ventanilla.id,
-          severity: IncidentSeverity.high,
-          author: author,
-          plate: t.plate,
-          driver: t.driver,
-          occurredAt: reportedAt.subtract(const Duration(minutes: 30)),
-          reportedAt: reportedAt,
-          location: ventanilla.address,
-          deliveryContext: '15 cajas programadas en Ventanilla.',
-          history: List.unmodifiable([
-            IncidentEvent(IncidentAction.report, author, reportedAt),
-          ]),
+    await _refreshCatalogs(u);
+    final orgId = _orgId(u);
+    final draftJson = await _api.getList(
+      '/api/v1/organizations/$orgId/route-drafts',
+      authenticated: true,
+    );
+    final publishedJson = await _api.getList(
+      '/api/v1/organizations/$orgId/routes',
+      authenticated: true,
+    );
+    final trips = <Trip>[
+      for (final json in draftJson) _mapResource(u, json, draft: true),
+      for (final json in publishedJson) _mapResource(u, json, draft: false),
+    ];
+    _companies[company(u)] = trips;
+    return trips.where((t) => canView(u, t)).toList();
+  }
+
+  Trip _mapResource(User u, Map<String, dynamic> json, {required bool draft}) {
+    final trip = Trip(_id(json['id']), company(u));
+    trip.name = json['name'] as String? ?? '';
+    trip.origin = json['origin'] as String? ?? '';
+    trip.routeType = json['routeType'] as String? ?? 'Reparto';
+    trip.colorHex = json['colorCode'] as String? ?? '#003B70';
+    trip.departure = _date(json['executionDate']);
+    trip.status = draft
+        ? TripStatus.draft
+        : _publishedStatus(json['status'] as String?);
+    trip.vehicleId = json['vehicleId'] == null ? null : _id(json['vehicleId']);
+    trip.loaded = json['isLoaded'] as bool? ?? false;
+    trip.dispatched = json['isDispatched'] as bool? ?? false;
+    trip.pendingResolution = json['pendingResolution'] as String? ?? '';
+
+    final vehicle = FleetRepository.instance
+        .vehicles(u)
+        .where((v) => v.id == trip.vehicleId)
+        .firstOrNull;
+    trip.plate = vehicle?.plate ?? '';
+
+    final teamJson =
+    (json['teamMembers'] as List<dynamic>? ?? const <dynamic>[]);
+    final memberIds = teamJson
+        .whereType<Map>()
+        .map((m) => _id(m['userId'] ?? m['id']))
+        .toSet();
+    final members = CompanyMembersRepository.instance.eligible(
+      u,
+      CompanyRole.driver,
+    );
+    final driverMember = members
+        .where(
+          (m) => m.userId != null && memberIds.contains(m.userId.toString()),
+    )
+        .firstOrNull;
+    trip.driver = driverMember?.email ?? '';
+
+    final grouped = <String, List<Cargo>>{};
+    final locationOrder = <String>[];
+    for (final raw in json['deliveries'] as List<dynamic>? ?? const []) {
+      if (raw is! Map) {
+        throw const FormatException('La API devolvió una entrega inválida.');
+      }
+      final delivery = Map<String, dynamic>.from(raw);
+      final locationId = _id(delivery['locationId']);
+      if (!grouped.containsKey(locationId)) {
+        grouped[locationId] = <Cargo>[];
+        locationOrder.add(locationId);
+      }
+      grouped[locationId]!.add(
+        Cargo(
+          delivery['product'] as String? ?? '',
+          _int(delivery['plannedQuantity'], 'plannedQuantity'),
+          delivered: delivery['deliveredQuantity'] == null
+              ? 0
+              : _int(delivery['deliveredQuantity'], 'deliveredQuantity'),
+          deliveryId: delivery['id'] == null ? null : _id(delivery['id']),
         ),
       );
-      return [t];
-    });
-    return trips.where((t) => canView(u, t)).toList();
+    }
+
+    trip.stops = locationOrder.map((locationId) {
+      final location = ClientLocationRepository.instance
+          .allSites(u)
+          .where((s) => s.id == locationId)
+          .firstOrNull;
+      if (location != null) {
+        return Stop.fromLocation(location, grouped[locationId]!)
+          ..locationId = locationId;
+      }
+      return Stop(
+        'Ubicación $locationId',
+        '',
+        '',
+        grouped[locationId]!,
+        locationId: locationId,
+      );
+    }).toList();
+    return trip;
+  }
+
+  TripStatus _publishedStatus(String? status) {
+    switch ((status ?? '').toLowerCase()) {
+      case 'completed':
+      case 'finished':
+        return TripStatus.completed;
+      case 'inprogress':
+      case 'in_progress':
+      case 'started':
+        return TripStatus.inProgress;
+      default:
+        return TripStatus.published;
+    }
+  }
+
+  Future<Trip> detail(User u, String id) async {
+    final json = await _api.getJson('/api/v1/routes/$id', authenticated: true);
+    await _refreshCatalogs(u);
+    return _mapResource(u, json, draft: false);
   }
 
   List<Trip> assignments(User u, {String? plate, String? driver}) {
@@ -100,17 +216,17 @@ class TripRepository {
     return (_companies[company(u)] ?? [])
         .where(
           (t) =>
-              (CompanyAccess.role(u) != CompanyRole.helper || canView(u, t)) &&
-              t.status != TripStatus.draft &&
-              t.status != TripStatus.completed &&
-              (plate == null ||
-                  FleetRepository.normalizePlate(t.plate) ==
-                      FleetRepository.normalizePlate(plate)) &&
-              (driver == null || _sameEmail(t.driver, driver)),
-        )
+      (CompanyAccess.role(u) != CompanyRole.helper || canView(u, t)) &&
+          t.status != TripStatus.draft &&
+          t.status != TripStatus.completed &&
+          (plate == null ||
+              FleetRepository.normalizePlate(t.plate) ==
+                  FleetRepository.normalizePlate(plate)) &&
+          (driver == null || _sameEmail(t.driver, driver)),
+    )
         .toList()
       ..sort(
-        (a, b) => (a.departure ?? DateTime(2100)).compareTo(
+            (a, b) => (a.departure ?? DateTime(2100)).compareTo(
           b.departure ?? DateTime(2100),
         ),
       );
@@ -120,271 +236,265 @@ class TripRepository {
     if (!canPlan(u) || company(u).isEmpty) {
       throw StateError('Planning permission required.');
     }
-    return Trip('RT-${_sequence++}', company(u));
+    final temp = Trip('', company(u));
+    temp.name = 'Nueva ruta';
+    temp.origin = '';
+    temp.departure = null;
+    return temp;
   }
 
-  void save(User u, Trip t) {
+  int? _memberId(User u, String email) {
+    for (final role in [CompanyRole.driver, CompanyRole.helper]) {
+      for (final member in CompanyMembersRepository.instance.eligible(
+        u,
+        role,
+      )) {
+        if (_sameEmail(member.email, email)) return member.userId;
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _saveBody(User u, Trip t) {
+    if (t.name.trim().isEmpty ||
+        t.origin.trim().isEmpty ||
+        t.departure == null) {
+      throw StateError('Provide name, origin and execution date.');
+    }
+    if (t.vehicleId == null) {
+      throw StateError('Provide an enabled vehicle.');
+    }
+    final vehicle = FleetRepository.instance
+        .vehicles(u)
+        .where((v) => v.id == t.vehicleId && v.status == VehicleStatus.enabled)
+        .firstOrNull;
+    if (vehicle == null) throw StateError('Vehicle is not enabled.');
+    t.vehicleId = vehicle.id;
+
+    final teamEmails = <String>{};
+    if (t.assignedTeam != null) {
+      teamEmails.add(t.assignedTeam!.driver);
+      teamEmails.addAll(t.assignedTeam!.helpers);
+    }
+    final selectedDriver = t.assignedTeam?.driver ?? t.driver;
+    if (selectedDriver.isNotEmpty) teamEmails.add(selectedDriver);
+    final teamMemberIds = <int>[
+      for (final email in teamEmails)
+        if (_memberId(u, email) case final id?) id,
+    ];
+    if (teamMemberIds.isEmpty) {
+      throw StateError('Provide an assigned team or driver.');
+    }
+
+    final locationIds = <int>[];
+    final deliveries = <Map<String, dynamic>>[];
+    for (final stop in t.stops) {
+      if (stop.locationId == null) {
+        throw StateError('Select a CRM location for every stop.');
+      }
+      final locationId = int.tryParse(stop.locationId!);
+      if (locationId == null) {
+        throw StateError('CRM location IDs must be numeric.');
+      }
+      locationIds.add(locationId);
+      for (final cargo in stop.cargo) {
+        if (cargo.product.trim().isEmpty || cargo.planned <= 0) {
+          throw StateError('Every cargo row needs a product and quantity.');
+        }
+        deliveries.add({
+          'locationId': locationId,
+          'product': cargo.product.trim(),
+          'plannedQuantity': cargo.planned,
+        });
+      }
+    }
+    if (locationIds.isEmpty || deliveries.isEmpty) {
+      throw StateError('Add at least one location and cargo delivery.');
+    }
+
+    return {
+      'colorCode': t.colorHex,
+      'vehicleId': int.parse(vehicle.id),
+      'executionDate': t.departure!.toUtc().toIso8601String(),
+      'locationIds': locationIds.toSet().toList(),
+      'teamMemberIds': teamMemberIds,
+      'name': t.name.trim(),
+      'origin': t.origin.trim(),
+      'routeType': t.routeType,
+      'deliveries': deliveries,
+    };
+  }
+
+  Future<Trip> save(User u, Trip t) async {
     check(u, t, planning: true);
     if (t.status != TripStatus.draft) {
       throw StateError('Only drafts can be edited.');
     }
-    final list = _companies.putIfAbsent(t.company, () => []);
-    final i = list.indexWhere((e) => e.id == t.id);
-    if (i < 0) {
-      list.add(t);
+    final body = _saveBody(u, t);
+    var routeDraftId = t.id;
+    if (t.id.isEmpty) {
+      final created = await _api.postJson(
+        '/api/v1/route-drafts',
+        body: {
+          'organizationId': int.parse(_orgId(u)),
+          'colorCode': t.colorHex,
+          'executionDate': t.departure!.toUtc().toIso8601String(),
+          'name': t.name.trim(),
+          'origin': t.origin.trim(),
+          'routeType': t.routeType,
+        },
+        authenticated: true,
+      );
+      routeDraftId = _id(created['id']);
+    }
+    final saved = await _api.putJson(
+      '/api/v1/route-drafts/$routeDraftId',
+      body: body,
+      authenticated: true,
+    );
+    final trip = _mapResource(u, saved, draft: true);
+    final list = _companies.putIfAbsent(trip.company, () => []);
+    final index = list.indexWhere((e) => e.id == trip.id);
+    if (index < 0) {
+      list.add(trip);
     } else {
-      t.incidents = list[i].incidents;
-      list[i] = t;
+      list[index] = trip;
     }
+    return trip;
   }
 
-  void _checkCatalogAssignments(User u, Trip t) {
-    final snapshots = [
-      ?t.originLocation,
-      for (final stop in t.stops) ?stop.location,
-      if (t.stops.isEmpty) ...t.selectedLocations,
-    ];
-    for (final location in snapshots) {
-      final reason = ClientLocationRepository.instance.inactiveReason(
-        u,
-        location,
-      );
-      if (reason != null) throw StateError('$reason: ${location.siteName}.');
-    }
-  }
-
-  bool canAssignCrew(User u, Crew crew) {
-    final members = CompanyMembersRepository.instance;
-    return crew.company == company(u) &&
-        crew.active &&
-        members.validStaff(u, crew.driver, CompanyRole.driver) &&
-        crew.helpers.every((h) => members.validStaff(u, h, CompanyRole.helper));
-  }
-
-  String? _staffConflict(Trip other, Trip candidate, String driver) {
-    final reserved = [
-      other.driver,
-      ...?other.assignedTeam?.helpers,
-    ].map(CompanyAccess.email).where((email) => email.isNotEmpty).toSet();
-    return [driver, ...?candidate.assignedTeam?.helpers]
-        .where((email) => reserved.contains(CompanyAccess.email(email)))
-        .firstOrNull;
-  }
-
-  void _checkStaff(User u, Trip t, String driver) {
-    final crew = t.assignedTeam;
-    if (!CompanyMembersRepository.instance.validStaff(
-          u,
-          driver,
-          CompanyRole.driver,
-        ) ||
-        (crew != null && !canAssignCrew(u, crew))) {
-      throw StateError(
-        'Selecciona un conductor y ayudantes activos con el rol correspondiente.',
-      );
-    }
-    if (crew != null) {
-      final current = FleetRepository.instance
-          .crews(u)
-          .where((c) => c.id == crew.id)
-          .firstOrNull;
-      if (current != null &&
-          (!canAssignCrew(u, current) ||
-              !_sameEmail(current.driver, crew.driver) ||
-              current.helpers.length != crew.helpers.length ||
-              !current.helpers.toSet().containsAll(crew.helpers))) {
-        throw StateError(
-          'El equipo cambió. Vuelve a seleccionarlo en la pestaña Team.',
-        );
-      }
-    }
-  }
-
-  void returnToDraft(User u, Trip t) {
+  Future<Trip> publish(User u, Trip t) async {
     check(u, t, planning: true);
-    if (t.status != TripStatus.published || t.dispatched) {
-      throw StateError('Solo puedes volver a borrador antes del despacho.');
+    if (t.status != TripStatus.draft) {
+      throw StateError('Only drafts can be published.');
     }
-    t.status = TripStatus.draft;
-    t.loaded = false;
+    final saved = await save(u, t);
+    final published = await _api.patchJson(
+      '/api/v1/route-drafts/${saved.id}/status',
+      body: {'status': 'published'},
+      authenticated: true,
+    );
+    final trip = _mapResource(u, published, draft: false);
+    trip.status = TripStatus.published;
+    final companyTrips = _companies.putIfAbsent(company(u), () => []);
+    companyTrips.removeWhere((item) => item.id == saved.id);
+    companyTrips.add(trip);
+    return trip;
   }
 
-  void publishFromPlanning(User u, Trip t) {
+  Future<Trip> publishFromPlanning(User u, Trip t) => publish(u, t);
+
+  Future<void> delete(User u, Trip t) async {
     check(u, t, planning: true);
-    _checkCatalogAssignments(u, t);
-    if ((t.stops.isEmpty && t.selectedLocations.isEmpty) ||
-        t.stops.any((s) => s.site.trim().isEmpty || s.address.trim().isEmpty) ||
-        (t.assignedTeam == null && t.driver.isEmpty)) {
-      throw StateError(
-        'Route incomplete: Add at least one location and an assigned team to publish',
-      );
-    }
-
-    final selectedDriver = t.assignedTeam?.driver ?? t.driver;
-    final selectedPlate = t.plate.isEmpty ? 'ABC-123' : t.plate;
-    _checkStaff(u, t, selectedDriver);
-
-    for (final other in assignments(u)) {
-      if (other.id == t.id) continue;
-      final sameVehicle =
-          FleetRepository.normalizePlate(other.plate) ==
-          FleetRepository.normalizePlate(selectedPlate);
-      final conflict = _staffConflict(other, t, selectedDriver);
-      if (sameVehicle || conflict != null) {
-        final resource = sameVehicle
-            ? 'Vehículo $selectedPlate'
-            : 'Miembro $conflict';
-        throw StateError(
-          '$resource tiene conflicto con ${other.id} · ${other.name}.',
-        );
-      }
-    }
-
-    t.driver = selectedDriver;
-    t.plate = selectedPlate;
-    if (t.stops.isEmpty) {
-      t.stops = t.selectedLocations.map((loc) {
-        return Stop.fromLocation(loc, [Cargo('Entregas / Carga', 10)]);
-      }).toList();
-    }
-    save(u, t);
-    t.status = TripStatus.published;
+    await _api.delete('/api/v1/route-drafts/${t.id}', authenticated: true);
+    _companies[company(u)]?.removeWhere((e) => e.id == t.id);
   }
 
-  void publish(User u, Trip t) {
+  Future<void> confirmLoad(User u, Trip t) async {
     check(u, t, planning: true);
-    _checkCatalogAssignments(u, t);
-    if (t.status != TripStatus.draft ||
-        t.name.trim().isEmpty ||
-        t.origin.trim().isEmpty ||
-        t.departure == null ||
-        t.stops.isEmpty ||
-        !FleetRepository.instance
-            .vehicles(u)
-            .any(
-              (v) =>
-                  FleetRepository.normalizePlate(v.plate) ==
-                      FleetRepository.normalizePlate(t.plate) &&
-                  v.status == VehicleStatus.enabled,
-            ) ||
-        t.driver.isEmpty ||
-        t.stops.any(
-          (s) =>
-              s.site.isEmpty ||
-              s.address.trim().isEmpty ||
-              s.cargo.isEmpty ||
-              s.cargo.any((c) => c.product.trim().isEmpty || c.planned <= 0),
-        )) {
-      throw StateError(
-        'Provide name, origin, departure, delivery cargo, enabled vehicle and driver.',
-      );
-    }
-    _checkStaff(u, t, t.driver);
-    for (final other in assignments(u)) {
-      if (other.id == t.id) continue;
-      final sameVehicle =
-          FleetRepository.normalizePlate(other.plate) ==
-          FleetRepository.normalizePlate(t.plate);
-      final conflict = _staffConflict(other, t, t.driver);
-      if (sameVehicle || conflict != null) {
-        final resource = sameVehicle
-            ? 'Vehículo ${t.plate}'
-            : _sameEmail(conflict!, t.driver)
-            ? 'Conductor ${t.driver}'
-            : 'Miembro $conflict';
-        throw StateError(
-          '$resource tiene conflicto con ${other.id} · ${other.name}. '
-          'Cierre ese viaje primero: no hay hora de llegada para calcular intervalos.',
-        );
-      }
-    }
-    save(u, t);
-    t.status = TripStatus.published;
-  }
-
-  void confirmLoad(User u, Trip t) {
-    check(u, t, planning: true);
-    if (t.status != TripStatus.published) throw StateError('Publish first.');
+    await _api.postJson(
+      '/api/v1/routes/${t.id}/load-confirmation',
+      authenticated: true,
+    );
     t.loaded = true;
   }
 
-  void dispatch(User u, Trip t) {
+  Future<void> dispatch(User u, Trip t) async {
     check(u, t, planning: true);
-    if (!t.loaded || t.status != TripStatus.published) {
-      throw StateError('Confirm loading first.');
-    }
+    await _api.postJson('/api/v1/routes/${t.id}/dispatch', authenticated: true);
     t.dispatched = true;
   }
 
-  void start(User u, Trip t) {
+  Future<void> start(User u, Trip t) async {
     check(u, t);
-    if (!t.dispatched || t.status != TripStatus.published) {
-      throw StateError('Confirm dispatch first.');
-    }
+    await _api.postJson('/api/v1/routes/${t.id}/start', authenticated: true);
     t.status = TripStatus.inProgress;
   }
 
-  void deliver(
-    User u,
-    Trip t,
-    int index,
-    DeliveryResult result,
-    List<int> quantities,
-    String reason,
-  ) {
+  Future<void> deliver(
+      User u,
+      Trip t,
+      int index,
+      DeliveryResult result,
+      List<int> quantities,
+      String reason,
+      ) async {
     check(u, t);
     if (t.status != TripStatus.inProgress) {
       throw StateError('Start the trip first.');
     }
-    final s = t.stops[index];
-    if (s.result != null || quantities.length != s.cargo.length) {
+    final stop = t.stops[index];
+    if (stop.result != null || quantities.length != stop.cargo.length) {
       throw StateError('Delivery already recorded.');
     }
-    for (var i = 0; i < quantities.length; i++) {
-      if (quantities[i] < 0 || quantities[i] > s.cargo[i].planned) {
-        throw StateError('Delivered quantity must be within planned quantity.');
+    final planned = stop.cargo.fold(0, (a, c) => a + c.planned);
+    final total = quantities.fold(0, (a, b) => a + b);
+    if (quantities.any((q) => q < 0)) {
+      throw StateError('Delivered quantity cannot be negative.');
+    }
+    if (result != DeliveryResult.completed && reason.trim().isEmpty) {
+      throw StateError('Reason is required for partial or failed delivery.');
+    }
+    if (result == DeliveryResult.completed && total != planned) {
+      throw StateError('Completed quantity must equal planned quantity.');
+    }
+    for (var i = 0; i < stop.cargo.length; i++) {
+      final cargo = stop.cargo[i];
+      if (cargo.deliveryId == null) {
+        throw StateError('This route delivery has no API delivery ID.');
       }
+      await _api.postJson(
+        '/api/v1/routes/${t.id}/deliveries/${cargo.deliveryId}/result',
+        body: {'deliveredQuantity': quantities[i], 'reason': reason.trim()},
+        authenticated: true,
+      );
+      cargo.delivered = quantities[i];
     }
-    final total = quantities.fold(0, (int a, b) => a + b);
-    final planned = s.cargo.fold(0, (int a, c) => a + c.planned);
-    if ((result == DeliveryResult.completed && total != planned) ||
-        (result == DeliveryResult.partial &&
-            (total == 0 || total == planned)) ||
-        (result == DeliveryResult.failed && total != 0) ||
-        (result != DeliveryResult.completed && reason.trim().isEmpty)) {
-      throw StateError('Result, quantities and reason must agree.');
-    }
-    for (var i = 0; i < quantities.length; i++) {
-      s.cargo[i].delivered = quantities[i];
-    }
-    s.result = result;
-    s.reason = reason.trim();
+    stop.result = result;
+    stop.reason = reason.trim();
   }
 
-  void close(User u, Trip t, String resolution) {
+  Future<void> close(User u, Trip t, String resolution) async {
     check(u, t);
     if (t.status != TripStatus.inProgress ||
-        t.stops.any((s) => s.result == null) ||
-        (t.pending > 0 && resolution.trim().isEmpty)) {
-      throw StateError(
-        'Record all results and document pending cargo disposition.',
-      );
+        t.stops.any((s) => s.result == null)) {
+      throw StateError('Record all delivery results before closing.');
     }
+    if (t.pending > 0 && resolution.trim().isEmpty) {
+      throw StateError('Document pending cargo disposition.');
+    }
+    await _api.postJson(
+      '/api/v1/routes/${t.id}/complete',
+      body: {'pendingResolution': resolution.trim()},
+      authenticated: true,
+    );
     t.pendingResolution = resolution.trim();
     t.status = TripStatus.completed;
   }
 
-  void report(User u, Trip t, TripIncident incident) {
-    check(u, t);
-    final canonical = _companies[company(u)]
-        ?.where((trip) => trip.id == t.id)
-        .firstOrNull;
-    if (!identical(t, canonical) || incident.id != null) {
-      throw StateError('El viaje o el reporte histórico no es válido.');
-    }
-    if (incident.type.isEmpty || incident.description.trim().isEmpty) {
-      throw StateError('Type and description required.');
-    }
-    t.incidents.add(incident);
+  Future<void> returnToDraft(User u, Trip t) async {
+    throw StateError(
+      'The API does not expose a route return-to-draft operation.',
+    );
   }
+
+  void report(User u, Trip t, TripIncident incident) {
+    throw StateError('The API does not expose route incident reporting.');
+  }
+
+  bool canAssignCrew(User u, Crew crew) =>
+      crew.company == company(u) &&
+          crew.active &&
+          CompanyMembersRepository.instance.validStaff(
+            u,
+            crew.driver,
+            CompanyRole.driver,
+          ) &&
+          crew.helpers.every(
+                (h) => CompanyMembersRepository.instance.validStaff(
+              u,
+              h,
+              CompanyRole.helper,
+            ),
+          );
 }
