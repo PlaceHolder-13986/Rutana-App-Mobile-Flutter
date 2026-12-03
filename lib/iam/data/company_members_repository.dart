@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 
 import '../../fleet/data/fleet_repository.dart';
 import '../../routes/data/trip_repository.dart';
+import '../../shared/network/api_client.dart';
 import '../domain/company_access.dart';
 import '../domain/company_member.dart';
 import '../domain/user.dart';
@@ -14,20 +14,19 @@ class CompanyMembersRepository {
   );
 
   CompanyMembersRepository(this._loadAccounts, {DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+      : _now = now ?? DateTime.now;
 
   final Future<List<User>> Function(User) _loadAccounts;
   final DateTime Function() _now;
   final _companies = <String, _Memberships>{};
   final revision = ValueNotifier(0);
-  int _sequence = 0;
 
   static final emailPattern = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
 
   _Memberships _company(User actor) {
     final key = CompanyAccess.company(actor);
     if (key.isEmpty) throw StateError('La sesión no tiene una empresa.');
-    return _companies.putIfAbsent(key, () => _Memberships(_now()));
+    return _companies.putIfAbsent(key, _Memberships.new);
   }
 
   void requireAdmin(User? actor) {
@@ -42,11 +41,45 @@ class CompanyMembersRepository {
     final role = CompanyRole.fromCode(user.role);
     if (role == null) return null;
     return CompanyMember(
+      userId: user.id,
       email: CompanyAccess.email(user.email),
       name: user.fullName,
       phone: user.phone,
       role: role,
+      active: user.isActive,
       hasAccount: true,
+    );
+  }
+
+  CompanyInvitation _fromInvitation(Map<String, dynamic> json) {
+    final role = CompanyRole.fromCode(json['role'] as String? ?? '');
+    if (role == null) {
+      throw const FormatException(
+        'La API devolvió un rol de invitación inválido.',
+      );
+    }
+    final status = switch ((json['status'] as String? ?? '').toLowerCase()) {
+      'pending' => InvitationStatus.pending,
+      'accepted' => InvitationStatus.accepted,
+      'cancelled' || 'canceled' => InvitationStatus.cancelled,
+      'expired' => InvitationStatus.expired,
+      _ => throw const FormatException(
+        'La API devolvió un estado de invitación inválido.',
+      ),
+    };
+    final createdAt = DateTime.parse(json['createdAt'] as String);
+    final expiresAt = DateTime.parse(json['expiresAt'] as String);
+    return CompanyInvitation(
+      id: '${json['id']}',
+      email: CompanyAccess.email(json['userEmail'] as String? ?? ''),
+      name: [
+        json['userName'] as String? ?? '',
+        json['userSurname'] as String? ?? '',
+      ].where((part) => part.isNotEmpty).join(' '),
+      role: role,
+      createdAt: createdAt,
+      expiresAt: expiresAt,
+      status: status,
     );
   }
 
@@ -57,62 +90,34 @@ class CompanyMembersRepository {
       );
     }
     final company = _company(actor);
-    _import(company, actor);
-    try {
-      final accounts = await _loadAccounts(actor);
-      for (final user in accounts) {
-        if (CompanyAccess.company(user) == CompanyAccess.company(actor)) {
-          _import(company, user);
-        }
-      }
-    } on MissingPluginException {
-      // Flutter widget tests and platforms without the local SQLite plugin.
-    } on StateError catch (error) {
-      if (!error.message.toString().contains(
-        'databaseFactory not initialized',
-      )) {
-        rethrow;
-      }
-    }
-  }
+    final accountsFuture = _loadAccounts(actor);
+    final invitationsFuture = CompanyAccess.canManage(actor)
+        ? ApiClient.instance.getList(
+      'api/v1/invitations/organization',
+      authenticated: true,
+    )
+        : Future.value(<Map<String, dynamic>>[]);
+    final results = await Future.wait<Object>([
+      accountsFuture,
+      invitationsFuture,
+    ]);
 
-  void _import(_Memberships company, User user) {
-    final member = _fromUser(user);
-    if (member == null) return;
-    final previous = company.members[member.email];
-    if (previous == null || !previous.hasAccount) {
-      final wasDemo = company.demoEmails.remove(member.email);
-      company.members[member.email] = previous == null || wasDemo
-          ? member
-          : _withProfile(previous, user);
-    }
-  }
-
-  CompanyMember _withProfile(CompanyMember previous, User user) =>
-      CompanyMember(
-        email: previous.email,
-        name: user.fullName,
-        phone: user.phone,
-        role: previous.role,
-        active: previous.active,
-        hasAccount: true,
-        joinedAt: previous.joinedAt,
+    company.members
+      ..clear()
+      ..addEntries(
+        (results[0] as List<User>)
+            .map(_fromUser)
+            .whereType<CompanyMember>()
+            .map((member) => MapEntry(member.email, member)),
       );
-
-  DateTime? ownJoinedAt(User actor) {
-    if (!CompanyAccess.canRead(actor)) return null;
-    final company = _companies[CompanyAccess.company(actor)];
-    return company?.members[CompanyAccess.email(actor.email)]?.joinedAt;
-  }
-
-  void updateOwnProfile(User actor) {
-    if (!CompanyAccess.canRead(actor)) return;
-    final company = _company(actor);
-    _import(company, actor);
-    final email = CompanyAccess.email(actor.email);
-    final previous = company.members[email];
-    if (previous != null)
-      company.members[email] = _withProfile(previous, actor);
+    company.invitations
+      ..clear()
+      ..addEntries(
+        (results[1] as List<Map<String, dynamic>>).map((json) {
+          final invitation = _fromInvitation(json);
+          return MapEntry(invitation.id, invitation);
+        }),
+      );
     revision.value++;
   }
 
@@ -138,24 +143,21 @@ class CompanyMembersRepository {
         .toList();
   }
 
-  /// Older routes may reference email addresses that predate IAM.
   bool validStaff(User actor, String email, CompanyRole role) {
     if (email.trim().isEmpty) return false;
     final member = _company(actor).members[CompanyAccess.email(email)];
-    return member == null || (member.active && member.role == role);
+    return member != null && member.active && member.role == role;
   }
 
   String staffLabel(
-    User actor,
-    String email,
-    CompanyRole assignmentRole, {
-    bool history = false,
-  }) {
+      User actor,
+      String email,
+      CompanyRole assignmentRole, {
+        bool history = false,
+      }) {
     if (email.isEmpty || !CompanyAccess.canRead(actor)) return email;
-    final normalized = CompanyAccess.email(email);
-    final company = _company(actor);
-    final member = company.members[normalized];
-    if (member == null || company.demoEmails.contains(normalized)) return email;
+    final member = _company(actor).members[CompanyAccess.email(email)];
+    if (member == null) return email;
     final label = member.name.isEmpty || member.name == member.email
         ? member.email
         : '${member.name} · ${member.email}';
@@ -171,7 +173,7 @@ class CompanyMembersRepository {
       return 'Este correo ya pertenece a la empresa. Revisa su acceso en Usuarios.';
     }
     if (company.invitations.values.any(
-      (i) => i.email == email && status(i) == InvitationStatus.pending,
+          (i) => i.email == email && status(i) == InvitationStatus.pending,
     )) {
       return 'Ya existe una invitación pendiente para este correo.';
     }
@@ -179,84 +181,80 @@ class CompanyMembersRepository {
   }
 
   Future<void> invite(
-    User actor,
-    String email,
-    CompanyRole role,
-    String name,
-  ) async {
+      User actor,
+      String email,
+      CompanyRole role,
+      String name,
+      ) async {
     requireAdmin(actor);
     await refresh(actor);
     final error = invitationError(actor, email);
     if (error != null) throw StateError(error);
-    final createdAt = _now();
-    final invite = CompanyInvitation(
-      id: 'I-${++_sequence}',
-      email: CompanyAccess.email(email),
-      name: name.trim(),
-      role: role,
-      createdAt: createdAt,
-      expiresAt: createdAt.add(const Duration(days: 7)),
+    if (role == CompanyRole.administrator) {
+      throw StateError(
+        'No se puede invitar una cuenta de administrador desde la app.',
+      );
+    }
+    final response = await ApiClient.instance.postJson(
+      'api/v1/invitations',
+      authenticated: true,
+      body: {'userEmail': CompanyAccess.email(email), 'role': role.code},
     );
-    _company(actor).invitations[invite.id] = invite;
+    final invitation = _fromInvitation(response);
+    _company(actor).invitations[invitation.id] = invitation;
     revision.value++;
   }
 
   Future<void> resolveInvitation(
-    User actor,
-    String id, {
-    required bool accept,
-  }) async {
+      User actor,
+      String id, {
+        required bool accept,
+      }) async {
     requireAdmin(actor);
-    if (accept) await refresh(actor);
-    requireAdmin(actor);
-    final company = _company(actor);
-    final invitation = company.invitations[id];
-    if (invitation == null || status(invitation) != InvitationStatus.pending) {
-      throw StateError('La invitación ya no está pendiente.');
-    }
     if (accept) {
-      if (company.members.containsKey(invitation.email)) {
-        throw StateError('Este correo ya pertenece a la empresa.');
-      }
-      company.members[invitation.email] = CompanyMember(
-        email: invitation.email,
-        name: invitation.name,
-        role: invitation.role,
-        joinedAt: _now(),
+      throw StateError(
+        'La invitación se acepta cuando el usuario invitado se registra en la app con el RUC de la empresa.',
       );
     }
-    company.invitations[id] = invitation.withStatus(
-      accept ? InvitationStatus.accepted : InvitationStatus.cancelled,
+    await ApiClient.instance.delete(
+      'api/v1/invitations/$id/cancel',
+      authenticated: true,
     );
-    revision.value++;
+    await refresh(actor);
   }
 
   Future<void> changeAccess(
-    User actor,
-    String email,
-    CompanyRole role,
-    bool active,
-  ) async {
+      User actor,
+      String email,
+      CompanyRole role,
+      bool active,
+      ) async {
     requireAdmin(actor);
     await refresh(actor);
     requireAdmin(actor);
     final company = _company(actor);
     final key = CompanyAccess.email(email);
     final member = company.members[key];
-    if (member == null) throw StateError('No se encontró al miembro.');
-    if (member.role == role && member.active == active) return;
+    if (member == null || member.userId == null) {
+      throw StateError('No se encontró la cuenta del miembro en el backend.');
+    }
+    if (role == CompanyRole.administrator && role != member.role) {
+      throw StateError('El rol de administrador se gestiona desde el backend.');
+    }
+    if (member.role == CompanyRole.administrator &&
+        (!active || role != member.role)) {
+      throw StateError(
+        'No se puede cambiar el acceso del administrador desde la app.',
+      );
+    }
     if (member.active &&
-        member.role == CompanyRole.administrator &&
-        (!active || role != CompanyRole.administrator) &&
+        (!active || role != member.role) &&
         !company.members.values.any(
-          (m) =>
-              m.email != key &&
-              m.active &&
-              m.role == CompanyRole.administrator &&
-              (!member.hasAccount || m.hasAccount),
+              (m) =>
+          m.email != key && m.active && m.role == CompanyRole.administrator,
         )) {
       throw StateError(
-        'La empresa debe conservar al menos un administrador activo con cuenta local.',
+        'La empresa debe conservar al menos un administrador activo.',
       );
     }
     if (!active || role != member.role) {
@@ -264,14 +262,14 @@ class CompanyMembersRepository {
           .assignments(actor)
           .where(
             (t) =>
-                (CompanyAccess.email(t.driver) == key &&
-                    (!active || role != CompanyRole.driver)) ||
-                ((t.assignedTeam?.helpers.any(
-                          (h) => CompanyAccess.email(h) == key,
-                        ) ??
-                        false) &&
-                    (!active || role != CompanyRole.helper)),
-          )
+        (CompanyAccess.email(t.driver) == key &&
+            (!active || role != CompanyRole.driver)) ||
+            ((t.assignedTeam?.helpers.any(
+                  (h) => CompanyAccess.email(h) == key,
+            ) ??
+                false) &&
+                (!active || role != CompanyRole.helper)),
+      )
           .firstOrNull;
       if (trip != null) {
         throw StateError(
@@ -282,12 +280,12 @@ class CompanyMembersRepository {
           .crews(actor)
           .where(
             (c) =>
-                c.active &&
-                ((CompanyAccess.email(c.driver) == key &&
-                        (!active || role != CompanyRole.driver)) ||
-                    (c.helpers.any((h) => CompanyAccess.email(h) == key) &&
-                        (!active || role != CompanyRole.helper))),
-          )
+        c.active &&
+            ((CompanyAccess.email(c.driver) == key &&
+                (!active || role != CompanyRole.driver)) ||
+                (c.helpers.any((h) => CompanyAccess.email(h) == key) &&
+                    (!active || role != CompanyRole.helper))),
+      )
           .firstOrNull;
       if (team != null) {
         throw StateError(
@@ -295,47 +293,26 @@ class CompanyMembersRepository {
         );
       }
     }
-    company.members[key] = member.withAccess(role, active);
-    if (member.hasAccount) CompanyAccess.update(actor, key, role, active);
-    revision.value++;
+
+    if (role != member.role) {
+      await ApiClient.instance.putJson(
+        'api/v1/users/${member.userId}/role',
+        authenticated: true,
+        body: {'role': role.code},
+      );
+    }
+    if (active != member.active) {
+      await ApiClient.instance.patchJson(
+        'api/v1/users/${member.userId}/access',
+        authenticated: true,
+        body: {'isActive': active},
+      );
+    }
+    await refresh(actor);
   }
 }
 
 class _Memberships {
-  _Memberships(DateTime now)
-    : invitations = {
-        'demo-invitation': CompanyInvitation(
-          id: 'demo-invitation',
-          email: 'invitacion@demo.pe',
-          role: CompanyRole.helper,
-          name: 'Invitación de demostración',
-          createdAt: now,
-          expiresAt: now.add(const Duration(days: 7)),
-        ),
-      };
-
-  final members = <String, CompanyMember>{
-    'coordinator@demo.pe': const CompanyMember(
-      email: 'coordinator@demo.pe',
-      name: 'Coordinador demo',
-      role: CompanyRole.coordinator,
-    ),
-    'driver@demo.pe': const CompanyMember(
-      email: 'driver@demo.pe',
-      name: 'Conductor demo',
-      role: CompanyRole.driver,
-    ),
-    'helper@demo.pe': const CompanyMember(
-      email: 'helper@demo.pe',
-      name: 'Ayudante demo',
-      role: CompanyRole.helper,
-    ),
-  };
-
-  final demoEmails = {
-    'coordinator@demo.pe',
-    'driver@demo.pe',
-    'helper@demo.pe',
-  };
-  final Map<String, CompanyInvitation> invitations;
+  final members = <String, CompanyMember>{};
+  final invitations = <String, CompanyInvitation>{};
 }

@@ -5,6 +5,7 @@ class CompanyMember {
     required this.email,
     required this.name,
     required this.role,
+    this.userId,
     this.phone = '',
     this.active = true,
     this.hasAccount = false,
@@ -12,6 +13,7 @@ class CompanyMember {
   });
 
   final String email, name, phone;
+  final int? userId;
   final CompanyRole role;
   final bool active, hasAccount;
   final DateTime? joinedAt;
@@ -21,6 +23,7 @@ class CompanyMember {
         email: email,
         name: name,
         phone: phone,
+        userId: userId,
         role: nextRole,
         active: nextActive,
         hasAccount: hasAccount,
@@ -56,8 +59,8 @@ class CompanyInvitation {
 
   InvitationStatus statusAt(DateTime time) =>
       status == InvitationStatus.pending && !time.isBefore(expiresAt)
-      ? InvitationStatus.expired
-      : status;
+          ? InvitationStatus.expired
+          : status;
 
   CompanyInvitation withStatus(InvitationStatus newStatus) => CompanyInvitation(
     id: id,
