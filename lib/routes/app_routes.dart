@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../home/presentation/home_screen.dart';
 import '../iam/presentation/login_screen.dart';
-import '../iam/presentation/profile_screen.dart';
 import '../iam/presentation/register_screen.dart';
+import '../iam/presentation/profile_screen.dart';
 
 class AppRoutes {
   static const String login = '/';
@@ -15,6 +15,6 @@ class AppRoutes {
     login: (context) => const LoginScreen(),
     register: (context) => const RegisterScreen(),
     home: (context) => const HomeScreen(),
-    profile: (context) => ProfileScreen(),
+    profile: (context) => const ProfileScreen(),
   };
 }

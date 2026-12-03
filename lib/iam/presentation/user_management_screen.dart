@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../fleet/data/fleet_repository.dart';
 import '../../routes/data/trip_repository.dart';
 import '../../routes/presentation/routes_screen.dart' show departureLabel;
+import '../../shared/network/api_client.dart';
 import '../../shared/widgets/rutana_app_bar.dart';
 import '../data/company_members_repository.dart';
 import '../domain/company_access.dart';
@@ -13,6 +14,8 @@ final _members = CompanyMembersRepository.instance;
 
 String _message(Object error) => error is StateError
     ? error.message.toString()
+    : error is ApiException
+    ? error.message
     : 'No se pudo completar la operación. Inténtalo de nuevo.';
 
 String _date(BuildContext context, DateTime date) =>
@@ -22,18 +25,18 @@ List<String> _teams(User user, String email) => FleetRepository.instance
     .crews(user)
     .where(
       (crew) => [
-        crew.driver,
-        ...crew.helpers,
-      ].map(CompanyAccess.email).contains(email),
-    )
+    crew.driver,
+    ...crew.helpers,
+  ].map(CompanyAccess.email).contains(email),
+)
     .map((crew) => crew.active ? crew.name : '${crew.name} (inactivo)')
     .toList();
 
 Future<bool> _confirm(
-  BuildContext context,
-  String title,
-  String detail,
-) async =>
+    BuildContext context,
+    String title,
+    String detail,
+    ) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -51,7 +54,7 @@ Future<bool> _confirm(
         ],
       ),
     ) ??
-    false;
+        false;
 
 class UserManagementScreen extends StatefulWidget {
   const UserManagementScreen({super.key, required this.user});
@@ -99,9 +102,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   }
 
   Future<void> _resolve(
-    CompanyInvitation invitation, {
-    required bool accept,
-  }) async {
+      CompanyInvitation invitation, {
+        required bool accept,
+      }) async {
     if (_working) return;
     setState(() => _working = true);
     try {
@@ -168,8 +171,8 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     final all = _members.members(_user);
     final query = _search.text.trim().toLowerCase();
     final visible = all.where(
-      (m) =>
-          (m.name.toLowerCase().contains(query) || m.email.contains(query)) &&
+          (m) =>
+      (m.name.toLowerCase().contains(query) || m.email.contains(query)) &&
           (_role.isEmpty || m.role.code == _role) &&
           (_status.isEmpty || _status == (m.active ? 'active' : 'inactive')),
     );
@@ -178,10 +181,6 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       children: [
         _inviteButton(),
-        const Padding(
-          padding: EdgeInsets.only(bottom: 12),
-          child: Text('Cambios de acceso en memoria · se pierden al reiniciar'),
-        ),
         TextField(
           controller: _search,
           decoration: const InputDecoration(
@@ -226,7 +225,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                   member.email,
                   '${member.role.label} · ${member.active ? 'Activo' : 'Inactivo'}',
                   if (_teams(_user, member.email) case final teams
-                      when teams.isNotEmpty)
+                  when teams.isNotEmpty)
                     teams.join(', '),
                 ].join('\n'),
               ),
@@ -247,7 +246,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         const Padding(
           padding: EdgeInsets.only(bottom: 12),
           child: Text(
-            'Invitaciones simuladas. No se envían correos y los cambios se pierden al reiniciar.',
+            'El usuario invitado debe registrarse en la app con el RUC de esta empresa para aceptar la invitación.',
           ),
         ),
         if (_working) const LinearProgressIndicator(),
@@ -279,12 +278,6 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                               : () => _resolve(invite, accept: false),
                           child: const Text('Cancelar invitación'),
                         ),
-                        OutlinedButton(
-                          onPressed: _working
-                              ? null
-                              : () => _resolve(invite, accept: true),
-                          child: const Text('Simular aceptación'),
-                        ),
                       ],
                     ),
                   ],
@@ -306,11 +299,11 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   );
 
   Widget _filter(
-    String label,
-    String current,
-    Map<String, String> labels,
-    ValueChanged<String> change,
-  ) => SizedBox(
+      String label,
+      String current,
+      Map<String, String> labels,
+      ValueChanged<String> change,
+      ) => SizedBox(
     width: 190,
     child: DropdownButtonFormField<String>(
       initialValue: current,
@@ -368,7 +361,7 @@ class _InviteFormState extends State<_InviteForm> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
             const Text(
-              'La invitación es una simulación. No se enviará un correo.',
+              'El usuario debe crear su cuenta con el RUC de la empresa para incorporarse.',
             ),
             const SizedBox(height: 12),
             TextFormField(
@@ -416,7 +409,9 @@ class _InviteFormState extends State<_InviteForm> {
 }
 
 List<DropdownMenuItem<CompanyRole>> _roleOptions() => [
-  for (final role in CompanyRole.values)
+  for (final role in CompanyRole.values.where(
+        (role) => role != CompanyRole.administrator,
+  ))
     DropdownMenuItem(value: role, child: Text(role.label)),
 ];
 
@@ -435,18 +430,18 @@ class _MemberDetailState extends State<_MemberDetail> {
   String? _error;
 
   Future<void> _change(
-    CompanyMember member,
-    CompanyRole role,
-    bool active,
-  ) async {
+      CompanyMember member,
+      CompanyRole role,
+      bool active,
+      ) async {
     if (_saving || (role == member.role && active == member.active)) return;
     final title = active != member.active
         ? (active ? 'Reactivar acceso' : 'Retirar acceso')
         : 'Cambiar rol';
     final description = active != member.active
         ? (active
-              ? '${member.email} recuperará el acceso a esta empresa como ${role.label}.'
-              : '${member.email} perderá acceso a esta empresa. Sus viajes y registros anteriores se conservarán.')
+        ? '${member.email} recuperará el acceso a esta empresa como ${role.label}.'
+        : '${member.email} perderá acceso a esta empresa. Sus viajes y registros anteriores se conservarán.')
         : '${member.email} pasará de ${member.role.label} a ${role.label} en esta empresa.';
     if (!await _confirm(context, title, description) || !mounted) return;
     setState(() {
@@ -483,12 +478,12 @@ class _MemberDetailState extends State<_MemberDetail> {
         .assignments(widget.user)
         .where(
           (t) =>
-              CompanyAccess.email(t.driver) == member.email ||
-              (t.assignedTeam?.helpers
-                      .map(CompanyAccess.email)
-                      .contains(member.email) ??
-                  false),
-        );
+      CompanyAccess.email(t.driver) == member.email ||
+          (t.assignedTeam?.helpers
+              .map(CompanyAccess.email)
+              .contains(member.email) ??
+              false),
+    );
     return Scaffold(
       appBar: const RutanaAppBar(title: 'Detalle del usuario'),
       body: ListView(
@@ -545,22 +540,28 @@ class _MemberDetailState extends State<_MemberDetail> {
               ),
             ),
           if (_saving) const LinearProgressIndicator(),
-          DropdownButtonFormField<CompanyRole>(
-            key: ValueKey((member.role, _roleSelection)),
-            initialValue: member.role,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Cambiar rol'),
-            items: _roleOptions(),
-            onChanged: _saving
-                ? null
-                : (role) async {
-                    await _change(member, role!, member.active);
-                    if (mounted) setState(() => _roleSelection++);
-                  },
-          ),
+          if (member.role == CompanyRole.administrator)
+            ListTile(
+              title: const Text('Rol'),
+              subtitle: Text(member.role.label),
+            )
+          else
+            DropdownButtonFormField<CompanyRole>(
+              key: ValueKey((member.role, _roleSelection)),
+              initialValue: member.role,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Cambiar rol'),
+              items: _roleOptions(),
+              onChanged: _saving
+                  ? null
+                  : (role) async {
+                await _change(member, role!, member.active);
+                if (mounted) setState(() => _roleSelection++);
+              },
+            ),
           const SizedBox(height: 12),
           OutlinedButton(
-            onPressed: _saving
+            onPressed: _saving || member.role == CompanyRole.administrator
                 ? null
                 : () => _change(member, member.role, !member.active),
             child: Text(member.active ? 'Retirar acceso' : 'Reactivar acceso'),

@@ -1,14 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../iam/domain/user.dart';
-import '../../incidents/data/incident_repository.dart';
-import '../../incidents/presentation/incident_form.dart';
-import '../../incidents/presentation/incidents_screen.dart';
 import '../../fleet/data/fleet_repository.dart';
 import '../../iam/data/company_members_repository.dart';
 import '../../iam/domain/company_access.dart';
 import '../domain/trip.dart';
 import '../data/trip_repository.dart';
+import '../data/incident_repository.dart';
 import '../data/client_location_repository.dart';
 import '../domain/client_location.dart';
 import 'route_planning_screen.dart';
@@ -67,7 +65,7 @@ class _RoutesScreenState extends State<RoutesScreen> {
     }
   }
 
-  Future<void> open(Trip trip, {bool edit = false, int initialTab = 0}) async {
+  Future<void> open(Trip trip, {bool edit = false}) async {
     if (trip.status == TripStatus.draft && edit) {
       await Navigator.push(
         context,
@@ -79,16 +77,48 @@ class _RoutesScreenState extends State<RoutesScreen> {
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => TripDetail(
-            user: widget.user!,
-            trip: trip,
-            initialTab: initialTab,
-          ),
+          builder: (_) => TripDetail(user: widget.user!, trip: trip),
         ),
       );
     }
     if (mounted) {
       setState(reload);
+    }
+  }
+
+  Future<void> _deleteDraft(Trip trip) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete route draft?'),
+        content: Text(
+          '“${trip.name}” and its stops will be permanently deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || widget.user == null || !mounted) return;
+
+    try {
+      await repo.delete(widget.user!, trip);
+      if (!mounted) return;
+      setState(reload);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Route draft deleted.')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not delete route draft: $error')),
+      );
     }
   }
 
@@ -108,7 +138,6 @@ class _RoutesScreenState extends State<RoutesScreen> {
                 icon: const Icon(Icons.add),
                 label: const Text('New route'),
               ),
-            const Text('Demo data · stored in memory'),
           ],
         ),
         const SizedBox(height: 12),
@@ -126,7 +155,7 @@ class _RoutesScreenState extends State<RoutesScreen> {
           items: [
             const DropdownMenuItem(value: null, child: Text('All')),
             ...TripStatus.values.map(
-              (s) => DropdownMenuItem(value: s, child: Text(statusLabel(s))),
+                  (s) => DropdownMenuItem(value: s, child: Text(statusLabel(s))),
             ),
           ],
           onChanged: (v) => setState(() => filter = v),
@@ -156,11 +185,11 @@ class _RoutesScreenState extends State<RoutesScreen> {
               final trips = snapshot.data!
                   .where(
                     (t) =>
-                        (filter == null || t.status == filter) &&
-                        '${t.id} ${t.plate} ${t.stops.map((s) => s.site).join(' ')}'
-                            .toLowerCase()
-                            .contains(query),
-                  )
+                (filter == null || t.status == filter) &&
+                    '${t.id} ${t.plate} ${t.stops.map((s) => s.site).join(' ')}'
+                        .toLowerCase()
+                        .contains(query),
+              )
                   .toList();
               if (trips.isEmpty) {
                 return const Center(child: Text('No routes found.'));
@@ -172,25 +201,27 @@ class _RoutesScreenState extends State<RoutesScreen> {
                       children: trips
                           .map(
                             (t) => Card(
-                              child: ListTile(
-                                title: Text('${t.id} · ${t.name}'),
-                                subtitle: Text(
-                                  '${departureLabel(t.departure)}\n${t.origin} → ${t.stops.isEmpty ? (t.selectedLocations.isEmpty ? 'Sin paradas' : t.selectedLocations.map((l) => l.siteName).join(' → ')) : t.stops.map((s) => s.site).join(' → ')}\n${t.plate.isEmpty ? 'Sin vehículo' : t.plate} · ${t.driver.isEmpty ? 'Sin conductor' : t.driver}\n${t.stops.where((s) => s.result != null).length}/${t.stops.length} stops · ${statusLabel(t.status)}',
-                                ),
-                                isThreeLine: true,
-                                trailing: IconButton(
-                                  tooltip:
-                                      'Incidencias abiertas: ${t.incidents.where((e) => e.status != IncidentStatus.resolved).length}',
-                                  onPressed: () => open(t, initialTab: 3),
-                                  icon: const Icon(
-                                    Icons.warning_amber_outlined,
-                                  ),
-                                ),
-                                onTap: () =>
-                                    open(t, edit: t.status == TripStatus.draft),
-                              ),
+                          child: ListTile(
+                            title: Text('${t.id} · ${t.name}'),
+                            subtitle: Text(
+                              '${departureLabel(t.departure)}\n${t.origin} → ${t.stops.isEmpty ? (t.selectedLocations.isEmpty ? 'Sin paradas' : t.selectedLocations.map((l) => l.siteName).join(' → ')) : t.stops.map((s) => s.site).join(' → ')}\n${t.plate.isEmpty ? 'Sin vehículo' : t.plate} · ${t.driver.isEmpty ? 'Sin conductor' : t.driver}\n${t.stops.where((s) => s.result != null).length}/${t.stops.length} stops · ${statusLabel(t.status)}',
                             ),
-                          )
+                            isThreeLine: true,
+                            onTap: () =>
+                                open(t, edit: t.status == TripStatus.draft),
+                            trailing:
+                            widget.user != null &&
+                                repo.canPlan(widget.user!) &&
+                                t.status == TripStatus.draft
+                                ? IconButton(
+                              tooltip: 'Delete route draft',
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () => _deleteDraft(t),
+                            )
+                                : null,
+                          ),
+                        ),
+                      )
                           .toList(),
                     );
                   }
@@ -199,67 +230,82 @@ class _RoutesScreenState extends State<RoutesScreen> {
                       width: size.maxWidth,
                       child: DataTable(
                         columnSpacing: 12,
-                        columns: const [
+                        columns: [
                           DataColumn(label: Text('Route / departure')),
                           DataColumn(label: Text('Itinerary')),
                           DataColumn(label: Text('Vehicle / driver')),
                           DataColumn(label: Text('Progress / status')),
+                          if (widget.user != null && repo.canPlan(widget.user!))
+                            const DataColumn(label: Text('Actions')),
                         ],
                         rows: trips
                             .map(
                               (t) => DataRow(
-                                cells: [
-                                  DataCell(
-                                    SizedBox(
-                                      width: 180,
-                                      child: Text(
-                                        '${t.id} · ${t.name}\n${departureLabel(t.departure)}',
-                                      ),
-                                    ),
-                                    onTap: () => open(
-                                      t,
-                                      edit: t.status == TripStatus.draft,
-                                    ),
+                            cells: [
+                              DataCell(
+                                SizedBox(
+                                  width: 180,
+                                  child: Text(
+                                    '${t.id} · ${t.name}\n${departureLabel(t.departure)}',
                                   ),
-                                  DataCell(
-                                    SizedBox(
-                                      width: 230,
-                                      child: Text(
-                                        '${t.origin} → ${t.stops.isEmpty ? (t.selectedLocations.isEmpty ? 'Sin paradas' : t.selectedLocations.map((l) => l.siteName).join(' → ')) : t.stops.map((s) => s.site).join(' → ')}',
-                                        maxLines: 3,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    onTap: () => open(
-                                      t,
-                                      edit: t.status == TripStatus.draft,
-                                    ),
-                                  ),
-                                  DataCell(
-                                    SizedBox(
-                                      width: 180,
-                                      child: Text(
-                                        '${t.plate.isEmpty ? 'Sin vehículo' : t.plate}\n${t.driver.isEmpty ? 'Sin conductor' : t.driver}',
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    onTap: () => open(
-                                      t,
-                                      edit: t.status == TripStatus.draft,
-                                    ),
-                                  ),
-                                  DataCell(
-                                    Text(
-                                      '${t.stops.where((s) => s.result != null).length}/${t.stops.length} · ${statusLabel(t.status)}',
-                                    ),
-                                    onTap: () => open(
-                                      t,
-                                      edit: t.status == TripStatus.draft,
-                                    ),
-                                  ),
-                                ],
+                                ),
+                                onTap: () => open(
+                                  t,
+                                  edit: t.status == TripStatus.draft,
+                                ),
                               ),
-                            )
+                              DataCell(
+                                SizedBox(
+                                  width: 230,
+                                  child: Text(
+                                    '${t.origin} → ${t.stops.isEmpty ? (t.selectedLocations.isEmpty ? 'Sin paradas' : t.selectedLocations.map((l) => l.siteName).join(' → ')) : t.stops.map((s) => s.site).join(' → ')}',
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                onTap: () => open(
+                                  t,
+                                  edit: t.status == TripStatus.draft,
+                                ),
+                              ),
+                              DataCell(
+                                SizedBox(
+                                  width: 180,
+                                  child: Text(
+                                    '${t.plate.isEmpty ? 'Sin vehículo' : t.plate}\n${t.driver.isEmpty ? 'Sin conductor' : t.driver}',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                onTap: () => open(
+                                  t,
+                                  edit: t.status == TripStatus.draft,
+                                ),
+                              ),
+                              DataCell(
+                                Text(
+                                  '${t.stops.where((s) => s.result != null).length}/${t.stops.length} · ${statusLabel(t.status)}',
+                                ),
+                                onTap: () => open(
+                                  t,
+                                  edit: t.status == TripStatus.draft,
+                                ),
+                              ),
+                              if (widget.user != null &&
+                                  repo.canPlan(widget.user!))
+                                DataCell(
+                                  t.status == TripStatus.draft
+                                      ? IconButton(
+                                    tooltip: 'Delete route draft',
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                    ),
+                                    onPressed: () => _deleteDraft(t),
+                                  )
+                                      : const SizedBox.shrink(),
+                                ),
+                            ],
+                          ),
+                        )
                             .toList(),
                       ),
                     ),
@@ -292,6 +338,20 @@ class _TripEditorState extends State<TripEditor> {
     super.initState();
     draft = widget.trip.copy();
     loadDrivers();
+    loadCatalogs();
+  }
+
+  Future<void> loadCatalogs() async {
+    try {
+      await ClientLocationRepository.instance.load(widget.user);
+      await Future.wait([
+        FleetRepository.instance.refreshVehicles(widget.user),
+        FleetRepository.instance.refreshCrews(widget.user),
+      ]);
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
   }
 
   Future<void> loadDrivers() async {
@@ -309,19 +369,19 @@ class _TripEditorState extends State<TripEditor> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => driverNotice = 'No se pudo cargar el personal de la empresa.',
+              () => driverNotice = 'No se pudo cargar el personal de la empresa.',
         );
       }
     }
   }
 
   Widget field(
-    String label,
-    String value,
-    ValueChanged<String> change, {
-    bool number = false,
-    Key? key,
-  }) => Padding(
+      String label,
+      String value,
+      ValueChanged<String> change, {
+        bool number = false,
+        Key? key,
+      }) => Padding(
     key: key,
     padding: const EdgeInsets.only(bottom: 12),
     child: TextFormField(
@@ -332,17 +392,18 @@ class _TripEditorState extends State<TripEditor> {
     ),
   );
 
-  void save(bool publish) {
+  Future<void> save(bool publish) async {
     try {
       final repo = TripRepository.instance;
       if (publish) {
-        repo.publish(widget.user, draft);
+        await repo.publish(widget.user, draft);
       } else {
-        repo.save(widget.user, draft);
+        await repo.save(widget.user, draft);
       }
+      if (!mounted) return;
       Navigator.pop(context);
     } catch (e) {
-      setState(() => error = e.toString());
+      if (mounted) setState(() => error = e.toString());
     }
   }
 
@@ -376,7 +437,7 @@ class _TripEditorState extends State<TripEditor> {
             );
             if (time != null) {
               setState(
-                () => draft.departure = DateTime(
+                    () => draft.departure = DateTime(
                   date.year,
                   date.month,
                   date.day,
@@ -391,14 +452,14 @@ class _TripEditorState extends State<TripEditor> {
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           initialValue:
-              FleetRepository.instance
-                  .vehicles(widget.user)
-                  .any(
-                    (v) =>
-                        v.plate == draft.plate &&
-                        v.status == VehicleStatus.enabled,
-                  )
-              ? draft.plate
+          FleetRepository.instance
+              .vehicles(widget.user)
+              .any(
+                (v) =>
+            v.id == draft.vehicleId &&
+                v.status == VehicleStatus.enabled,
+          )
+              ? draft.vehicleId
               : null,
           decoration: const InputDecoration(
             labelText: 'Vehículo habilitado · flota',
@@ -408,12 +469,22 @@ class _TripEditorState extends State<TripEditor> {
               .where((v) => v.status == VehicleStatus.enabled)
               .map(
                 (v) => DropdownMenuItem(
-                  value: v.plate,
-                  child: Text('${v.plate} · ${v.capacity} kg'),
-                ),
-              )
+              value: v.id,
+              child: Text('${v.plate} · ${v.capacity} kg'),
+            ),
+          )
               .toList(),
-          onChanged: (v) => draft.plate = v ?? '',
+          onChanged: (id) {
+            final vehicle = FleetRepository.instance
+                .vehicles(widget.user)
+                .where((item) => item.id == id)
+                .firstOrNull;
+            if (vehicle == null) return;
+            setState(() {
+              draft.vehicleId = vehicle.id;
+              draft.plate = vehicle.plate;
+            });
+          },
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
@@ -424,24 +495,24 @@ class _TripEditorState extends State<TripEditor> {
           items: {...drivers}
               .map(
                 (d) => DropdownMenuItem(
-                  value: d,
-                  child: Text(
-                    CompanyMembersRepository.instance.staffLabel(
-                      widget.user,
-                      d,
-                      CompanyRole.driver,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
+              value: d,
+              child: Text(
+                CompanyMembersRepository.instance.staffLabel(
+                  widget.user,
+                  d,
+                  CompanyRole.driver,
                 ),
-              )
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
               .toList(),
           onChanged: drivers.isEmpty
               ? null
               : (v) {
-                  draft.driver = v ?? '';
-                  draft.assignedTeam = null;
-                },
+            draft.driver = v ?? '';
+            draft.assignedTeam = null;
+          },
         ),
         const SizedBox(height: 16),
         if (driverNotice != null) Text(driverNotice!),
@@ -451,13 +522,20 @@ class _TripEditorState extends State<TripEditor> {
         const Text('Delivery stops · order defines itinerary'),
         for (var i = 0; i < draft.stops.length; i++) stopEditor(i),
         OutlinedButton.icon(
-          onPressed: () => setState(
-            () => draft.stops.add(
-              Stop('Callao', 'Av. Argentina, Callao', 'Dispatch · 999111222', [
-                Cargo('Boxes', 1),
-              ]),
-            ),
-          ),
+          onPressed: () => setState(() {
+            final catalog = ClientLocationRepository.instance.allSites(
+              widget.user,
+            );
+            if (catalog.isEmpty) {
+              error = 'No hay ubicaciones CRM disponibles.';
+              return;
+            }
+            final location = catalog.first;
+            draft.stops.add(
+              Stop.fromLocation(location, [Cargo('', 1)])
+                ..locationId = location.id,
+            );
+          }),
           icon: const Icon(Icons.add_location_alt_outlined),
           label: const Text('Add delivery stop'),
         ),
@@ -495,9 +573,9 @@ class _TripEditorState extends State<TripEditor> {
                   onPressed: i == 0
                       ? null
                       : () => setState(() {
-                          draft.stops.removeAt(i);
-                          draft.stops.insert(i - 1, s);
-                        }),
+                    draft.stops.removeAt(i);
+                    draft.stops.insert(i - 1, s);
+                  }),
                   icon: const Icon(Icons.arrow_upward),
                 ),
                 IconButton(
@@ -508,26 +586,37 @@ class _TripEditorState extends State<TripEditor> {
               ],
             ),
             DropdownButtonFormField<String>(
-              initialValue: s.site,
+              initialValue: s.locationId,
               decoration: const InputDecoration(
-                labelText: 'Client site (demo)',
+                labelText: 'CRM client location',
               ),
-              items: [
-                'Callao',
-                'Ventanilla',
-              ].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-              onChanged: (v) => setState(() {
-                s.site = v!;
-                s.address = v == 'Callao'
-                    ? 'Av. Argentina, Callao'
-                    : 'Av. Néstor Gambetta, Ventanilla';
+              items: ClientLocationRepository.instance
+                  .allSites(widget.user)
+                  .map(
+                    (location) => DropdownMenuItem(
+                  value: location.id,
+                  child: Text('${location.siteName} · ${location.address}'),
+                ),
+              )
+                  .toList(),
+              onChanged: (locationId) => setState(() {
+                final location = ClientLocationRepository.instance
+                    .allSites(widget.user)
+                    .where((item) => item.id == locationId)
+                    .firstOrNull;
+                if (location != null) {
+                  s.locationId = location.id;
+                  s.site = location.siteName;
+                  s.address = location.address;
+                  s.contact = location.contactLabel;
+                }
               }),
             ),
             const SizedBox(height: 12),
             field(
               'Address',
               s.address,
-              (v) => s.address = v,
+                  (v) => s.address = v,
               key: ValueKey(s.site),
             ),
             field('Contact', s.contact, (v) => s.contact = v),
@@ -539,7 +628,7 @@ class _TripEditorState extends State<TripEditor> {
                   field(
                     'Planned quantity',
                     c.planned.toString(),
-                    (v) => c.planned = int.tryParse(v) ?? 0,
+                        (v) => c.planned = int.tryParse(v) ?? 0,
                     number: true,
                   ),
                   TextButton(
@@ -562,13 +651,7 @@ class _TripEditorState extends State<TripEditor> {
 class TripDetail extends StatefulWidget {
   final User user;
   final Trip trip;
-  final int initialTab;
-  const TripDetail({
-    super.key,
-    required this.user,
-    required this.trip,
-    this.initialTab = 0,
-  });
+  const TripDetail({super.key, required this.user, required this.trip});
 
   @override
   State<TripDetail> createState() => _TripDetailState();
@@ -576,22 +659,37 @@ class TripDetail extends StatefulWidget {
 
 class _TripDetailState extends State<TripDetail> {
   final repo = TripRepository.instance;
+  late Future<List<TripIncident>> _incidents;
   Trip get t => widget.trip;
+
+  @override
+  void initState() {
+    super.initState();
+    _incidents = _loadIncidents();
+  }
+
+  Future<List<TripIncident>> _loadIncidents() async =>
+      (await IncidentRepository.instance.list(widget.user))
+          .where((incident) => incident.routeId == t.id)
+          .toList()
+        ..sort((a, b) => b.reportedAt.compareTo(a.reportedAt));
 
   String? _catalogStatus(ClientLocation location) =>
       ClientLocationRepository.instance.inactiveReason(widget.user, location);
 
-  void act(VoidCallback action) {
+  Future<void> act(dynamic action) async {
     try {
-      action();
-      setState(() {});
+      await action();
+      if (mounted) setState(() {});
     } catch (e) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     }
   }
 
-  Widget button(String label, VoidCallback action) => Padding(
+  Widget button(String label, dynamic action) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 6),
     child: FilledButton(onPressed: () => act(action), child: Text(label)),
   );
@@ -608,7 +706,6 @@ class _TripDetailState extends State<TripDetail> {
         operate = repo.canOperate(widget.user, t);
 
     return DefaultTabController(
-      initialIndex: widget.initialTab,
       length: 4,
       child: Scaffold(
         appBar: AppBar(
@@ -619,7 +716,7 @@ class _TripDetailState extends State<TripDetail> {
               Tab(text: 'Itinerary'),
               Tab(text: 'Cargo & dispatch'),
               Tab(text: 'Tracking'),
-              Tab(text: 'Incidencias'),
+              Tab(text: 'Incidents'),
             ],
           ),
         ),
@@ -659,12 +756,12 @@ class _TripDetailState extends State<TripDetail> {
                   ),
                 ),
                 for (final (index, stop)
-                    in (t.stops.isNotEmpty
-                            ? t.stops
-                            : t.selectedLocations.map(
-                                (loc) => Stop.fromLocation(loc, <Cargo>[]),
-                              ))
-                        .indexed)
+                in (t.stops.isNotEmpty
+                    ? t.stops
+                    : t.selectedLocations.map(
+                      (loc) => Stop.fromLocation(loc, <Cargo>[]),
+                ))
+                    .indexed)
                   ListTile(
                     leading: CircleAvatar(child: Text('${index + 1}')),
                     title: Text(stop.site),
@@ -720,7 +817,7 @@ class _TripDetailState extends State<TripDetail> {
                 if (plan && t.status == TripStatus.published && !t.loaded)
                   button(
                     'Confirm loading',
-                    () => repo.confirmLoad(widget.user, t),
+                        () => repo.confirmLoad(widget.user, t),
                   ),
                 if (plan &&
                     t.status == TripStatus.published &&
@@ -728,7 +825,7 @@ class _TripDetailState extends State<TripDetail> {
                     !t.dispatched)
                   button(
                     'Confirm dispatch',
-                    () => repo.dispatch(widget.user, t),
+                        () => repo.dispatch(widget.user, t),
                   ),
               ],
             ),
@@ -742,7 +839,7 @@ class _TripDetailState extends State<TripDetail> {
                   value: t.stops.isEmpty
                       ? 0
                       : t.stops.where((s) => s.result != null).length /
-                            t.stops.length,
+                      t.stops.length,
                 ),
                 if (operate && t.status == TripStatus.published && t.dispatched)
                   button('Start trip', () => repo.start(widget.user, t)),
@@ -768,16 +865,6 @@ class _TripDetailState extends State<TripDetail> {
                               onPressed: () => delivery(i),
                               child: const Text('Record delivery'),
                             ),
-                          if (t.stops[i].result == DeliveryResult.failed &&
-                              IncidentRepository.instance.canReport(
-                                widget.user,
-                                t,
-                              ))
-                            TextButton(
-                              onPressed: () =>
-                                  _reportFailedDelivery(t.stops[i]),
-                              child: const Text('Reportar entrega fallida'),
-                            ),
                         ],
                       ),
                     ),
@@ -790,10 +877,42 @@ class _TripDetailState extends State<TripDetail> {
                   Text('Pending cargo disposition: ${t.pendingResolution}'),
               ],
             ),
-            IncidentsScreen(
-              user: widget.user,
-              trip: t,
-              openTrip: (context, _, _) => Navigator.pop(context),
+            ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (repo.canReportIncident(widget.user, t))
+                  button('Report incident', incident),
+                FutureBuilder<List<TripIncident>>(
+                  future: _incidents,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return Text(
+                        'Could not load incidents: ${snapshot.error}',
+                      );
+                    }
+                    final incidents = snapshot.requireData;
+                    if (incidents.isEmpty) {
+                      return const Text('No incidents reported.');
+                    }
+                    return Column(
+                      children: [
+                        for (final e in incidents)
+                          Card(
+                            child: ListTile(
+                              title: Text(e.type),
+                              subtitle: Text(
+                                '${e.stop ?? 'Whole route'}\n${e.description}\n${e.reporterName} · ${e.reportedAt.toLocal()}',
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
             ),
           ],
         ),
@@ -849,8 +968,8 @@ class _TripDetailState extends State<TripDetail> {
                     items: DeliveryResult.values
                         .map(
                           (r) =>
-                              DropdownMenuItem(value: r, child: Text(r.name)),
-                        )
+                          DropdownMenuItem(value: r, child: Text(r.name)),
+                    )
                         .toList(),
                     onChanged: (v) => update(() => result = v!),
                   ),
@@ -860,7 +979,7 @@ class _TripDetailState extends State<TripDetail> {
                       keyboardType: TextInputType.number,
                       decoration: InputDecoration(
                         labelText:
-                            '${s.cargo[j].product} · planned ${s.cargo[j].planned}',
+                        '${s.cargo[j].product} · planned ${s.cargo[j].planned}',
                       ),
                       onChanged: (v) => quantities[j] = int.tryParse(v) ?? -1,
                     ),
@@ -880,9 +999,9 @@ class _TripDetailState extends State<TripDetail> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () {
+              onPressed: () async {
                 try {
-                  repo.deliver(
+                  await repo.deliver(
                     widget.user,
                     t,
                     index,
@@ -890,10 +1009,11 @@ class _TripDetailState extends State<TripDetail> {
                     quantities,
                     reason,
                   );
+                  if (!dialog.mounted) return;
                   Navigator.pop(dialog);
-                  setState(() {});
+                  if (mounted) setState(() {});
                 } catch (e) {
-                  update(() => error = e.toString());
+                  if (dialog.mounted) update(() => error = e.toString());
                 }
               },
               child: const Text('Record'),
@@ -922,9 +1042,9 @@ class _TripDetailState extends State<TripDetail> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => act(() {
-              repo.close(widget.user, t, resolution);
-              Navigator.pop(dialog);
+            onPressed: () => act(() async {
+              await repo.close(widget.user, t, resolution);
+              if (dialog.mounted) Navigator.pop(dialog);
             }),
             child: const Text('Confirm'),
           ),
@@ -933,17 +1053,70 @@ class _TripDetailState extends State<TripDetail> {
     );
   }
 
-  void _reportFailedDelivery(Stop stop) {
-    Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => IncidentForm(
-          user: widget.user,
-          trips: [t],
-          initialTrip: t,
-          initialStop: stop,
-          failedDelivery: true,
+  Future<void> incident() async {
+    var type = 'Delay', description = '';
+    String? stop;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Report incident'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: type,
+                  items: ['Delay', 'Damage', 'Breakdown', 'Other']
+                      .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                      .toList(),
+                  onChanged: (v) => type = v!,
+                ),
+                DropdownButtonFormField<String>(
+                  decoration: const InputDecoration(
+                    labelText: 'Stop (optional)',
+                  ),
+                  items: t.stops
+                      .asMap()
+                      .entries
+                      .map(
+                        (e) => DropdownMenuItem(
+                      value: e.key.toString(),
+                      child: Text('${e.key + 1}. ${e.value.site}'),
+                    ),
+                  )
+                      .toList(),
+                  onChanged: (v) =>
+                  stop = v == null ? null : t.stops[int.parse(v)].site,
+                ),
+                TextField(
+                  decoration: const InputDecoration(labelText: 'Description'),
+                  onChanged: (v) => description = v,
+                ),
+              ],
+            ),
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => act(() async {
+              await repo.report(
+                widget.user,
+                t,
+                TripIncident(type, description, stop),
+              );
+              if (!mounted) return;
+              setState(() => _incidents = _loadIncidents());
+              if (dialog.mounted) Navigator.pop(dialog);
+            }),
+            child: const Text('Report'),
+          ),
+        ],
       ),
     );
   }

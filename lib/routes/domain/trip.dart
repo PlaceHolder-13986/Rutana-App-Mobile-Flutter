@@ -9,8 +9,10 @@ class Cargo {
   String product;
   int planned;
   int delivered;
-  Cargo(this.product, this.planned, {this.delivered = 0});
-  Cargo copy() => Cargo(product, planned, delivered: delivered);
+  String? deliveryId;
+  Cargo(this.product, this.planned, {this.delivered = 0, this.deliveryId});
+  Cargo copy() =>
+      Cargo(product, planned, delivered: delivered, deliveryId: deliveryId);
 }
 
 class Stop {
@@ -20,22 +22,17 @@ class Stop {
   List<Cargo> cargo;
   DeliveryResult? result;
   String reason = '';
+  String? locationId;
   final ClientLocation? location;
 
-  static int _sequence = 0;
-  final int id;
-
-  Stop(this.site, this.address, this.contact, this.cargo, {this.location})
-    : id = ++_sequence;
-
-  Stop._copy(
+  Stop(
     this.site,
     this.address,
     this.contact,
-    this.cargo,
+    this.cargo, {
     this.location,
-    this.id,
-  );
+    this.locationId,
+  });
 
   factory Stop.fromLocation(ClientLocation location, List<Cargo> cargo) => Stop(
     location.siteName,
@@ -45,144 +42,65 @@ class Stop {
         : location.contactLabel,
     cargo,
     location: location,
+    locationId: location.id,
   );
   int get pending => cargo.fold(0, (sum, c) => sum + c.planned - c.delivered);
   Stop copy() =>
-      Stop._copy(
+      Stop(
           site,
           address,
           contact,
           cargo.map((c) => c.copy()).toList(),
-          location,
-          id,
+          location: location,
+          locationId: locationId,
         )
         ..result = result
         ..reason = reason;
 }
 
-enum IncidentType {
-  breakdown('Avería del vehículo'),
-  delay('Retraso'),
-  damage('Daño de carga'),
-  failedDelivery('Entrega fallida'),
-  accident('Accidente'),
-  other('Otro');
-
-  const IncidentType(this.label);
-  final String label;
-
-  static IncidentType? fromLabel(String value) => switch (value) {
-    'Breakdown' => breakdown,
-    'Delay' => delay,
-    'Damage' => damage,
-    'Other' => other,
-    _ => values.where((type) => type.label == value).firstOrNull,
-  };
-}
-
-enum IncidentSeverity {
-  low('Baja'),
-  medium('Media'),
-  high('Alta');
-
-  const IncidentSeverity(this.label);
-  final String label;
-}
-
-enum IncidentStatus {
-  reported('Reportada'),
-  attending('En atención'),
-  resolved('Resuelta');
-
-  const IncidentStatus(this.label);
-  final String label;
-}
-
-enum IncidentAction {
-  report('Reporte registrado'),
-  assign('Responsable asignado'),
-  start('Atención iniciada'),
-  comment('Seguimiento agregado'),
-  resolve('Incidencia resuelta'),
-  reopen('Incidencia reabierta');
-
-  const IncidentAction(this.label);
-  final String label;
-}
-
-class IncidentEvent {
-  const IncidentEvent(this.action, this.author, this.at, {this.comment = ''});
-
-  final IncidentAction action;
-  final String author, comment;
-  final DateTime at;
-}
-
 class TripIncident {
-  const TripIncident(
+  final String type, description;
+  final String? stop;
+  final String id, reporterName, reporterEmail, routeId, routeName;
+  final DateTime reportedAt;
+  final String? resolution, resolvedBy;
+
+  TripIncident(
     this.type,
     this.description,
     this.stop, {
-    this.id,
-    this.severity,
-    this.occurredAt,
-    this.reportedAt,
-    this.author,
-    this.authorEmail,
-    this.plate,
-    this.driver,
-    this.stopId,
-    this.location = '',
-    this.deliveryContext = '',
-    this.status = IncidentStatus.reported,
-    this.assigneeEmail,
-    this.assigneeName,
-    this.history = const [],
-  });
+    this.id = '',
+    this.reporterName = '',
+    this.reporterEmail = '',
+    this.routeId = '',
+    this.routeName = '',
+    DateTime? reportedAt,
+    this.resolution,
+    this.resolvedBy,
+  }) : reportedAt = reportedAt ?? DateTime.now();
 
-  final String type, description;
-  final String? id, stop, author, plate, driver, assigneeEmail, assigneeName;
-  final String? authorEmail;
-  final int? stopId;
-  final String location, deliveryContext;
-  final DateTime? occurredAt, reportedAt;
-  final IncidentSeverity? severity;
-  final IncidentStatus status;
-  final List<IncidentEvent> history;
+  bool get isResolved => resolution != null;
 
-  IncidentType? get category => IncidentType.fromLabel(type);
-  String get typeLabel => category?.label ?? type;
-
-  TripIncident followUp(
-    IncidentEvent event,
-    IncidentStatus nextStatus, {
-    String? email,
-    String? name,
-  }) => TripIncident(
-    type,
-    description,
-    stop,
-    id: id,
-    severity: severity,
-    occurredAt: occurredAt,
-    reportedAt: reportedAt,
-    author: author,
-    authorEmail: authorEmail,
-    plate: plate,
-    driver: driver,
-    stopId: stopId,
-    location: location,
-    deliveryContext: deliveryContext,
-    status: nextStatus,
-    assigneeEmail: email ?? assigneeEmail,
-    assigneeName: name ?? assigneeName,
-    history: List.unmodifiable([...history, event]),
-  );
+  TripIncident copyWith({String? resolution, String? resolvedBy}) =>
+      TripIncident(
+        type,
+        description,
+        stop,
+        id: id,
+        reporterName: reporterName,
+        reporterEmail: reporterEmail,
+        routeId: routeId,
+        routeName: routeName,
+        reportedAt: reportedAt,
+        resolution: resolution ?? this.resolution,
+        resolvedBy: resolvedBy ?? this.resolvedBy,
+      );
 }
 
 class Trip {
   final String id, company;
   String name = '', origin = '', plate = '', driver = '';
+  String? vehicleId;
   ClientLocation? originLocation;
   String routeType = 'Reparto';
   String colorHex = '#003B70';
@@ -204,6 +122,7 @@ class Trip {
     ..origin = origin
     ..originLocation = originLocation
     ..plate = plate
+    ..vehicleId = vehicleId
     ..driver = driver
     ..routeType = routeType
     ..colorHex = colorHex

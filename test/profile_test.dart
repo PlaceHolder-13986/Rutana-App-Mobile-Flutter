@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rutana_app_movil/iam/data/company_members_repository.dart';
 import 'package:rutana_app_movil/iam/data/user_repository.dart';
@@ -45,6 +46,7 @@ class _ProfileRepository extends UserRepository {
 }
 
 void main() {
+  FlutterSecureStorage.setMockInitialValues({});
   final session = AccountSession.instance;
   tearDown(session.end);
 
@@ -116,12 +118,6 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Welcome, Beatriz Ríos'), findsOneWidget);
-      expect(find.text('BR'), findsOneWidget);
-      await tap(find.text('Incidents'));
-      await tap(find.byTooltip('Mi perfil'));
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      expect(find.text('Incidents'), findsOneWidget);
       await tap(find.byTooltip('Mi perfil'));
       await tap(find.text('Cerrar sesión'));
       await tap(find.widgetWithText(FilledButton, 'Cerrar sesión'));

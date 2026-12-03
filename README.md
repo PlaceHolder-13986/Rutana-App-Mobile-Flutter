@@ -1,17 +1,16 @@
-# rutana_app_movil
+# Rutana Mobile
 
-A new Flutter project.
+Flutter client for the Rutana API. Auth, profile, routes, clients, vehicles, and
+teams use the backend as their source of truth. Incident reports are kept in
+encrypted local storage because the API does not yet expose incident endpoints.
 
-## Getting Started
+## Run against the local API
 
-This project is a starting point for a Flutter application.
+Start the backend in Development, then run the app on the Android emulator:
 
-A few resources to get you started if this is your first Flutter project:
+```powershell
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:5200
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+For a physical device, use the computer's reachable LAN address. Profile updates
+require the backend endpoint `PUT /api/v1/users/me/profile`.

@@ -1,12 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../domain/company_access.dart';
-import '../domain/account_session.dart';
-
 import '../../routes/app_routes.dart';
+import '../domain/account_session.dart';
+import '../../shared/network/api_client.dart';
 import '../../shared/theme/app_colors.dart';
 import '../../shared/widgets/rutana_header.dart';
 import '../data/user_repository.dart';
@@ -56,34 +54,32 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      if (kIsWeb ||
-          defaultTargetPlatform == TargetPlatform.windows ||
-          defaultTargetPlatform == TargetPlatform.linux) {
-        setState(
-          () => _error = 'Local SQLite sign-in is not configured for this platform. Run the app on the Android emulator.',
-        );
-        return;
-      }
       final user = await _repository
           .signIn(email, password)
           .timeout(const Duration(seconds: 15));
       if (!mounted) return;
       if (user != null) {
-        _passwordController.clear();
         AccountSession.instance.start(user);
-        Navigator.pushReplacementNamed(context, AppRoutes.home);
+        Navigator.pushReplacementNamed(
+          context,
+          AppRoutes.home,
+          arguments: user,
+        );
       } else {
         setState(() => _error = 'Incorrect email or password');
       }
-    } on CompanyAccessRevoked {
+    } on ApiException catch (error) {
       if (mounted) {
-        setState(() => _error = 'Tu acceso a esta empresa está desactivado.');
+        setState(() {
+          _error = error.statusCode == 403
+              ? 'Verifica tu correo electrónico antes de iniciar sesión.'
+              : error.message;
+        });
       }
     } on TimeoutException {
       if (mounted) {
         setState(
-          () => _error =
-              'Opening the local database took too long. Please retry.',
+              () => _error = 'La solicitud tardó demasiado. Inténtalo nuevamente.',
         );
       }
     } catch (error, stackTrace) {
@@ -91,12 +87,12 @@ class _LoginScreenState extends State<LoginScreen> {
         FlutterErrorDetails(
           exception: error,
           stack: stackTrace,
-          library: 'local sign-in',
+          library: 'API sign-in',
         ),
       );
       if (mounted) {
         setState(
-          () => _error = 'Could not access the local database. Please restart the app and retry.',
+              () => _error = 'No se pudo conectar con Rutana API. Verifica la URL y vuelve a intentar.',
         );
       }
     } finally {
@@ -111,12 +107,14 @@ class _LoginScreenState extends State<LoginScreen> {
       AppRoutes.register,
     );
 
-    if (registeredEmail is String && mounted) {
+    if (registeredEmail is RegistrationResult && mounted) {
       setState(() {
-        _emailController.text = registeredEmail;
+        _emailController.text = registeredEmail.email;
         _passwordController.clear();
         _error = '';
-        _message = 'Account created. Log in to continue.';
+        _message = registeredEmail.verificationRequired
+            ? 'Revisa tu correo, verifica la cuenta y luego inicia sesión.'
+            : 'Cuenta creada. Ya puedes iniciar sesión.';
       });
     }
   }
@@ -202,10 +200,10 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       child: _loading
                           ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                           : const Text('Log in'),
                     ),
                   ),
@@ -236,12 +234,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-
-                  const Text(
-                    'Demo user: admin@rutana.com / 123456',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.gray),
-                  ),
                 ],
               ),
             ),

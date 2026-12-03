@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../shared/network/api_client.dart';
 import '../../shared/theme/app_colors.dart';
 import '../../shared/widgets/rutana_header.dart';
 import '../data/user_repository.dart';
@@ -50,11 +51,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _passwordController.text.isEmpty) {
       return 'Complete all the fields';
     }
-    if (!email.contains('@') || !email.contains('.')) return 'Enter a valid email';
-    if (_phoneController.text.length != 9) return 'The phone must have 9 digits';
-    if (_rucController.text.length != 11) return 'The RUC must have 11 digits';
-    if (_passwordController.text.length < 6) return 'The password must have at least 6 characters';
-    if (!_acceptTerms) return 'You must accept the terms and conditions';
+    if (!email.contains('@') || !email.contains('.')) {
+      return 'Enter a valid email';
+    }
+    if (_phoneController.text.length != 9) {
+      return 'The phone must have 9 digits';
+    }
+    if (_rucController.text.length != 11) {
+      return 'The RUC must have 11 digits';
+    }
+    if (_passwordController.text.length < 6) {
+      return 'The password must have at least 6 characters';
+    }
+    if (!_acceptTerms) {
+      return 'You must accept the terms and conditions';
+    }
     return null;
   }
 
@@ -68,23 +79,27 @@ class _RegisterScreenState extends State<RegisterScreen> {
     setState(() => _loading = true);
 
     final email = _emailController.text.trim().toLowerCase();
-    final saved = await _repository.register(User(
-      fullName: _nameController.text.trim(),
-      email: email,
-      phone: _phoneController.text,
-      company: _companyController.text.trim(),
-      ruc: _rucController.text,
-      password: _passwordController.text,
-      role: _role,
-    ));
-
-    if (!mounted) return;
-    setState(() => _loading = false);
-
-    if (saved) {
-      Navigator.pop(context, email);
-    } else {
-      setState(() => _error = 'This email is already registered');
+    try {
+      final result = await _repository.register(
+        User(
+          fullName: _nameController.text.trim(),
+          email: email,
+          phone: _phoneController.text,
+          company: _companyController.text.trim(),
+          ruc: _rucController.text,
+          password: _passwordController.text,
+          role: _role,
+        ),
+      );
+      if (mounted) Navigator.pop(context, result);
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on Exception catch (error) {
+      if (mounted) {
+        setState(() => _error = 'No se pudo completar el registro: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -104,7 +119,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
           TextButton(
             onPressed: () {
               setState(() {
@@ -121,18 +139,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Widget _field(
-    TextEditingController controller,
-    String label,
-    String hint, {
-    TextInputType keyboard = TextInputType.text,
-    int? maxDigits,
-  }) {
+      TextEditingController controller,
+      String label,
+      String hint, {
+        TextInputType keyboard = TextInputType.text,
+        int? maxDigits,
+      }) {
     return TextField(
       controller: controller,
       keyboardType: keyboard,
       inputFormatters: maxDigits == null
           ? null
-          : [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(maxDigits)],
+          : [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(maxDigits),
+      ],
       decoration: InputDecoration(labelText: label, hintText: hint),
       onChanged: (_) => setState(() => _error = ''),
     );
@@ -160,30 +181,54 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   const Text(
                     'Driver Account Registration',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 14, color: AppColors.gray, fontWeight: FontWeight.w500),
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: AppColors.gray,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                   const SizedBox(height: 20),
 
                   _field(_nameController, 'Full Name', 'Juan Pérez'),
                   const SizedBox(height: 16),
-                  _field(_emailController, 'Email', 'ejemplo@empresa.com',
-                      keyboard: TextInputType.emailAddress),
+                  _field(
+                    _emailController,
+                    'Email',
+                    'ejemplo@empresa.com',
+                    keyboard: TextInputType.emailAddress,
+                  ),
                   const SizedBox(height: 16),
 
                   Row(
                     children: [
                       Expanded(
-                        child: _field(_phoneController, 'Phone', '999 999 999',
-                            keyboard: TextInputType.phone, maxDigits: 9),
+                        child: _field(
+                          _phoneController,
+                          'Phone',
+                          '999 999 999',
+                          keyboard: TextInputType.phone,
+                          maxDigits: 9,
+                        ),
                       ),
                       const SizedBox(width: 12),
-                      Expanded(child: _field(_companyController, 'Company', 'Empresa S.A.C.')),
+                      Expanded(
+                        child: _field(
+                          _companyController,
+                          'Company',
+                          'Empresa S.A.C.',
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),
 
-                  _field(_rucController, 'RUC', '20123456789',
-                      keyboard: TextInputType.number, maxDigits: 11),
+                  _field(
+                    _rucController,
+                    'RUC',
+                    '20123456789',
+                    keyboard: TextInputType.number,
+                    maxDigits: 11,
+                  ),
                   const SizedBox(height: 16),
 
                   TextField(
@@ -192,8 +237,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     decoration: InputDecoration(
                       labelText: 'Password',
                       suffixIcon: IconButton(
-                        icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
-                        onPressed: () => setState(() => _showPassword = !_showPassword),
+                        icon: Icon(
+                          _showPassword
+                              ? Icons.visibility_off
+                              : Icons.visibility,
+                        ),
+                        onPressed: () =>
+                            setState(() => _showPassword = !_showPassword),
                       ),
                     ),
                     onChanged: (_) => setState(() => _error = ''),
@@ -212,9 +262,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       Expanded(
                         child: TextButton(
                           onPressed: _showTerms,
-                          style: TextButton.styleFrom(alignment: Alignment.centerLeft),
-                          child: const Text('I agree to the terms and conditions',
-                              style: TextStyle(color: AppColors.navyDark)),
+                          style: TextButton.styleFrom(
+                            alignment: Alignment.centerLeft,
+                          ),
+                          child: const Text(
+                            'I agree to the terms and conditions',
+                            style: TextStyle(color: AppColors.navyDark),
+                          ),
                         ),
                       ),
                     ],
@@ -233,7 +287,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.yellow,
                         foregroundColor: AppColors.navyDark,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
                       ),
                       child: const Text('Create account'),
                     ),
@@ -246,7 +302,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       onPressed: () => Navigator.pop(context),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.navyDark,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
                       ),
                       child: const Text('Already have an account? Log in'),
                     ),
