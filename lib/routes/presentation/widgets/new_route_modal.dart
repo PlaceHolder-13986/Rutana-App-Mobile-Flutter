@@ -21,7 +21,7 @@ class NewRouteModal extends StatefulWidget {
 }
 
 class _NewRouteModalState extends State<NewRouteModal> {
-  final _nameController = TextEditingController(text: 'Ruta de Distribución');
+  final _nameController = TextEditingController();
   String _selectedType = 'Reparto';
   Color _selectedColor = AppColors.navy;
   String? _error;
@@ -47,7 +47,7 @@ class _NewRouteModalState extends State<NewRouteModal> {
     super.dispose();
   }
 
-  void _confirm() {
+  Future<void> _confirm() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
       setState(() => _error = 'Ingrese un nombre para la ruta');
@@ -55,14 +55,14 @@ class _NewRouteModalState extends State<NewRouteModal> {
     }
 
     try {
-      final trip = TripRepository.instance.create(widget.user);
+      var trip = TripRepository.instance.create(widget.user);
       trip.name = name;
-      trip.origin = 'Almacén Principal';
-      trip.departure = DateTime.now().add(const Duration(hours: 4));
+      trip.origin = '';
+      trip.departure = null;
       trip.routeType = _selectedType;
-      trip.colorHex = '#${_selectedColor.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
-      
-      TripRepository.instance.save(widget.user, trip);
+      trip.colorHex =
+      '#${_selectedColor.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
+      if (!mounted) return;
       Navigator.pop(context, trip);
     } catch (e) {
       setState(() => _error = e.toString());
@@ -74,7 +74,10 @@ class _NewRouteModalState extends State<NewRouteModal> {
     return AlertDialog(
       title: const Text(
         'New route',
-        style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.navyDark),
+        style: TextStyle(
+          fontWeight: FontWeight.bold,
+          color: AppColors.navyDark,
+        ),
       ),
       content: SizedBox(
         width: 420,
@@ -91,16 +94,13 @@ class _NewRouteModalState extends State<NewRouteModal> {
                 controller: _nameController,
                 decoration: const InputDecoration(
                   labelText: 'Nombre de la ruta',
-                  hintText: 'Ej. Ate - Callao - Ventanilla',
                 ),
                 onChanged: (_) => setState(() => _error = null),
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
                 initialValue: _selectedType,
-                decoration: const InputDecoration(
-                  labelText: 'Tipo de ruta',
-                ),
+                decoration: const InputDecoration(labelText: 'Tipo de ruta'),
                 items: _routeTypes
                     .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                     .toList(),
@@ -109,7 +109,10 @@ class _NewRouteModalState extends State<NewRouteModal> {
               const SizedBox(height: 16),
               const Text(
                 'Color identificador',
-                style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.navyDark),
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.navyDark,
+                ),
               ),
               const SizedBox(height: 8),
               Row(
@@ -129,7 +132,11 @@ class _NewRouteModalState extends State<NewRouteModal> {
                             : null,
                       ),
                       child: isSelected
-                          ? const Icon(Icons.check, color: Colors.white, size: 20)
+                          ? const Icon(
+                        Icons.check,
+                        color: Colors.white,
+                        size: 20,
+                      )
                           : null,
                     ),
                   );
@@ -151,7 +158,10 @@ class _NewRouteModalState extends State<NewRouteModal> {
             foregroundColor: AppColors.navyDark,
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
           ),
-          child: const Text('Confirm', style: TextStyle(fontWeight: FontWeight.bold)),
+          child: const Text(
+            'Confirm',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
         ),
       ],
     );

@@ -9,10 +9,9 @@ import '../domain/user.dart';
 import 'sign_out.dart';
 
 class ProfileScreen extends StatefulWidget {
-  ProfileScreen({super.key, UserRepository? repository})
-    : repository = repository ?? UserRepository();
+  const ProfileScreen({super.key, this.repository});
 
-  final UserRepository repository;
+  final UserRepository? repository;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -28,6 +27,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late Future<User> _data;
   bool _editing = false, _saving = false;
   String? _saveError;
+
+  UserRepository get _repository => widget.repository ?? UserRepository();
 
   @override
   void initState() {
@@ -45,14 +46,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   bool get _active {
     final actor = _actor;
-    return actor != null &&
-        identical(actor, _session.user) &&
-        CompanyAccess.canRead(actor);
+    return actor != null && identical(actor, _session.user) && actor.isActive;
   }
 
   Future<User> _load() async {
     if (!_active) throw const AccountSessionExpired();
-    return widget.repository.profile(_actor!);
+    return _repository.profile(_actor!);
   }
 
   void _retry() {
@@ -87,12 +86,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     });
     final actor = _actor!;
     try {
-      final updated = await widget.repository.updateProfile(
+      final updated = await _repository.updateProfile(
         actor,
         name: _name.text,
         phone: _phone.text,
       );
-      if (!CompanyAccess.canRead(actor) || !_session.update(actor, updated)) {
+      if (!actor.isActive || !_session.update(actor, updated)) {
         throw const AccountSessionExpired();
       }
       _members.updateOwnProfile(updated);
@@ -111,7 +110,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _data = Future.error(error);
         });
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(() => _saveError = 'No se pudo guardar. Inténtalo de nuevo.');
       }
@@ -123,10 +122,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _expired() => _status(
     'La sesión ya no está disponible. Vuelve a iniciar sesión.',
     'Cerrar sesión',
-    _signOut,
+    () => confirmSignOut(context),
   );
-
-  void _signOut() => confirmSignOut(context);
 
   Widget _status(String message, String action, VoidCallback onPressed) =>
       Center(
@@ -172,97 +169,88 @@ class _ProfileScreenState extends State<ProfileScreen> {
     ),
   );
 
-  Widget _content(BuildContext context, User user) {
-    final joined = _members.ownJoinedAt(user);
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 28,
-                            child: Text(profileInitials(user.fullName)),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              user.fullName,
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _item('Correo electrónico', user.email),
-                      _item(
-                        'Empresa',
-                        user.company.isEmpty ? 'Sin registro' : user.company,
-                      ),
-                      _item(
-                        'Rol',
-                        CompanyAccess.role(user)?.label ?? 'Sin acceso',
-                      ),
-                      if (joined != null)
-                        _item(
-                          'Fecha de incorporación',
-                          MaterialLocalizations.of(context)
-                              .formatCompactDate(joined.toLocal()),
+  Widget _content(BuildContext context, User user) => SingleChildScrollView(
+    padding: const EdgeInsets.all(16),
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 28,
+                          child: Text(profileInitials(user.fullName)),
                         ),
-                      if (_editing)
-                        _editor()
-                      else ...[
-                        if (user.phone.trim().isNotEmpty)
-                          _item('Teléfono', user.phone),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: () => _edit(user),
-                          child: const Text('Editar perfil'),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            user.fullName,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
                         ),
                       ],
-                    ],
-                  ),
-                ),
-              ),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Cuenta',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'La foto de perfil y el cambio de contraseña están pendientes de integración.',
-                      ),
-                      const SizedBox(height: 8),
-                      OutlinedButton(
-                        onPressed: _saving ? null : _signOut,
-                        child: const Text('Cerrar sesión'),
+                    ),
+                    const SizedBox(height: 12),
+                    _item('Correo electrónico', user.email),
+                    _item(
+                      'Empresa',
+                      user.company.isEmpty ? 'Sin registro' : user.company,
+                    ),
+                    _item(
+                      'Rol',
+                      CompanyAccess.role(user)?.label ?? 'Sin acceso',
+                    ),
+                    if (_editing)
+                      _editor()
+                    else ...[
+                      if (user.phone.trim().isNotEmpty)
+                        _item('Teléfono', user.phone),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: () => _edit(user),
+                        child: const Text('Editar perfil'),
                       ),
                     ],
-                  ),
+                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Cuenta',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'La foto de perfil y el cambio de contraseña están pendientes de integración.',
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: _saving ? null : () => confirmSignOut(context),
+                      child: const Text('Cerrar sesión'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-    );
-  }
+    ),
+  );
 
   Widget _item(String label, String value) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
@@ -316,4 +304,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ],
     ),
   );
+}
+
+String profileInitials(String name) {
+  final parts = name
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((part) => part.isNotEmpty);
+  return parts
+      .take(2)
+      .map((part) => part.characters.first.toUpperCase())
+      .join();
+}
+
+class AccountSessionExpired implements Exception {
+  const AccountSessionExpired();
 }

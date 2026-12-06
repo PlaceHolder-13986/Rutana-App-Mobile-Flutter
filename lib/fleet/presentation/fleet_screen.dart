@@ -40,7 +40,7 @@ class _FleetScreenState extends State<FleetScreen> {
     if (widget.user == null) {
       throw StateError('Inicie sesión para consultar la flota.');
     }
-    repo.vehicles(user);
+    await Future.wait([repo.refreshVehicles(user), repo.refreshCrews(user)]);
     await trips.list(user);
     if (CompanyAccess.canPlan(user)) {
       await members.refresh(user);
@@ -71,9 +71,9 @@ class _FleetScreenState extends State<FleetScreen> {
           child: Text(
             v != null
                 ? '${v.type} · ${v.brand} ${v.model}\n${v.capacity} kg\n${vehicleStatusLabel(v.status)}\n${assignments(plate: v.plate)}\n'
-                      '${trips.assignments(user, plate: v.plate).map((t) => '${t.id} · ${t.name} · ${t.departure}').join('\n')}'
+                '${trips.assignments(user, plate: v.plate).map((t) => '${t.id} · ${t.name} · ${t.departure}').join('\n')}'
                 : 'Conductor: ${staff(c!.driver, CompanyRole.driver)}\nAyudantes: ${c.helpers.map((h) => staff(h, CompanyRole.helper)).join(', ')}\n${c.active ? 'Activo' : 'Inactivo'}\n${assignments(driver: c.driver)}\n'
-                      'Los viajes conservan la tripulación seleccionada al planificar.',
+                'Los viajes conservan la tripulación seleccionada al planificar.',
           ),
         ),
         actions: [
@@ -107,16 +107,17 @@ class _FleetScreenState extends State<FleetScreen> {
     var active = crew?.active ?? true;
     final selected = {...?crew?.helpers};
     String? error;
+    var saving = false;
     await showDialog<void>(
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
           Widget field(
-            String label,
-            String value,
-            ValueChanged<String> change, {
-            bool number = false,
-          }) => Padding(
+              String label,
+              String value,
+              ValueChanged<String> change, {
+                bool number = false,
+              }) => Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: TextFormField(
               initialValue: value,
@@ -152,7 +153,7 @@ class _FleetScreenState extends State<FleetScreen> {
                       field(
                         'Capacidad de carga (kg)',
                         capacity,
-                        (v) => capacity = v,
+                            (v) => capacity = v,
                         number: true,
                       ),
                       DropdownButtonFormField<VehicleStatus>(
@@ -163,10 +164,10 @@ class _FleetScreenState extends State<FleetScreen> {
                         items: VehicleStatus.values
                             .map(
                               (s) => DropdownMenuItem(
-                                value: s,
-                                child: Text(vehicleStatusLabel(s)),
-                              ),
-                            )
+                            value: s,
+                            child: Text(vehicleStatusLabel(s)),
+                          ),
+                        )
                             .toList(),
                         onChanged: (v) => status = v!,
                       ),
@@ -181,13 +182,13 @@ class _FleetScreenState extends State<FleetScreen> {
                         items: drivers
                             .map(
                               (d) => DropdownMenuItem(
-                                value: d,
-                                child: Text(
-                                  staff(d, CompanyRole.driver),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            )
+                            value: d,
+                            child: Text(
+                              staff(d, CompanyRole.driver),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
                             .toList(),
                         onChanged: (v) => driver = v!,
                       ),
@@ -198,8 +199,8 @@ class _FleetScreenState extends State<FleetScreen> {
                           subtitle: helpers.contains(h)
                               ? null
                               : const Text(
-                                  'Ya no disponible para nuevas asignaciones',
-                                ),
+                            'Ya no disponible para nuevas asignaciones',
+                          ),
                           value: selected.contains(h),
                           onChanged: (v) => update(() {
                             v! ? selected.add(h) : selected.remove(h);
@@ -224,10 +225,13 @@ class _FleetScreenState extends State<FleetScreen> {
                 child: const Text('Cancelar'),
               ),
               FilledButton(
-                onPressed: () {
+                onPressed: saving
+                    ? null
+                    : () async {
+                  update(() => saving = true);
                   try {
                     if (isTeam) {
-                      repo.saveCrew(
+                      await repo.saveCrew(
                         user,
                         id: crew?.id,
                         name: name,
@@ -238,7 +242,7 @@ class _FleetScreenState extends State<FleetScreen> {
                         helperOptions: helpers.toSet(),
                       );
                     } else {
-                      repo.saveVehicle(
+                      await repo.saveVehicle(
                         user,
                         id: vehicle?.id,
                         plate: plate,
@@ -246,17 +250,31 @@ class _FleetScreenState extends State<FleetScreen> {
                         brand: brand,
                         model: model,
                         capacity:
-                            double.tryParse(capacity.replaceAll(',', '.')) ?? 0,
+                        double.tryParse(
+                          capacity.replaceAll(',', '.'),
+                        ) ??
+                            0,
                         status: status,
                       );
                     }
+                    if (!mounted || !dialog.mounted) return;
                     Navigator.pop(dialog);
                     setState(() {});
                   } catch (e) {
-                    update(() => error = e.toString());
+                    if (!dialog.mounted) return;
+                    update(() {
+                      saving = false;
+                      error = e.toString();
+                    });
                   }
                 },
-                child: const Text('Guardar'),
+                child: saving
+                    ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+                    : const Text('Guardar'),
               ),
             ],
           );
@@ -305,29 +323,29 @@ class _FleetScreenState extends State<FleetScreen> {
               }
               final vehicles = repo.vehicles(user);
               final rows =
-                  <
-                    ({
-                      String title,
-                      String info,
-                      String status,
-                      String next,
-                      VoidCallback open,
-                    })
-                  >[];
+              <
+                  ({
+                  String title,
+                  String info,
+                  String status,
+                  String next,
+                  VoidCallback open,
+                  })
+              >[];
               if (teams) {
                 for (final c in repo.crews(user)) {
                   final s = c.active ? 'Activo' : 'Inactivo';
                   if ('${c.name} ${staff(c.driver, CompanyRole.driver)}'
-                          .toLowerCase()
-                          .contains(query) &&
+                      .toLowerCase()
+                      .contains(query) &&
                       (state.isEmpty || state == s)) {
                     rows.add((
-                      title: c.name,
-                      info:
-                          '${staff(c.driver, CompanyRole.driver)}\n${c.helpers.map((h) => staff(h, CompanyRole.helper)).join(', ')}',
-                      status: s,
-                      next: assignments(driver: c.driver),
-                      open: () => detail(null, c),
+                    title: c.name,
+                    info:
+                    '${staff(c.driver, CompanyRole.driver)}\n${c.helpers.map((h) => staff(h, CompanyRole.helper)).join(', ')}',
+                    status: s,
+                    next: assignments(driver: c.driver),
+                    open: () => detail(null, c),
                     ));
                   }
                 }
@@ -335,25 +353,25 @@ class _FleetScreenState extends State<FleetScreen> {
                 for (final v in vehicles) {
                   final s = vehicleStatusLabel(v.status);
                   if (FleetRepository.normalizePlate(v.plate)
-                          .contains(FleetRepository.normalizePlate(query)) &&
+                      .contains(FleetRepository.normalizePlate(query)) &&
                       (state.isEmpty || state == s) &&
                       (type.isEmpty || type == v.type)) {
                     rows.add((
-                      title: v.plate,
-                      info: '${v.type} · ${v.capacity} kg',
-                      status: s,
-                      next: assignments(plate: v.plate),
-                      open: () => detail(v, null),
+                    title: v.plate,
+                    info: '${v.type} · ${v.capacity} kg',
+                    status: s,
+                    next: assignments(plate: v.plate),
+                    open: () => detail(v, null),
                     ));
                   }
                 }
               }
               Widget filter(
-                String label,
-                String value,
-                Set<String> values,
-                ValueChanged<String> change,
-              ) => SizedBox(
+                  String label,
+                  String value,
+                  Set<String> values,
+                  ValueChanged<String> change,
+                  ) => SizedBox(
                 width: 220,
                 child: DropdownButtonFormField<String>(
                   key: ValueKey('$label-$teams-$value'),
@@ -363,10 +381,10 @@ class _FleetScreenState extends State<FleetScreen> {
                   items: ['', ...values]
                       .map(
                         (s) => DropdownMenuItem(
-                          value: s,
-                          child: Text(s.isEmpty ? 'Todos' : s),
-                        ),
-                      )
+                      value: s,
+                      child: Text(s.isEmpty ? 'Todos' : s),
+                    ),
+                  )
                       .toList(),
                   onChanged: (v) => setState(() => change(v!)),
                 ),
@@ -387,9 +405,7 @@ class _FleetScreenState extends State<FleetScreen> {
                               teams ? 'Nuevo equipo' : 'Nuevo vehículo',
                             ),
                           ),
-                        const Text(
-                          'Datos en memoria · se pierden al reiniciar',
-                        ),
+                        const Text('Datos sincronizados desde Rutana'),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -414,16 +430,16 @@ class _FleetScreenState extends State<FleetScreen> {
                           teams
                               ? {'Activo', 'Inactivo'}
                               : VehicleStatus.values
-                                    .map(vehicleStatusLabel)
-                                    .toSet(),
-                          (v) => state = v,
+                              .map(vehicleStatusLabel)
+                              .toSet(),
+                              (v) => state = v,
                         ),
                         if (!teams)
                           filter(
                             'Tipo',
                             type,
                             vehicles.map((v) => v.type).toSet(),
-                            (v) => type = v,
+                                (v) => type = v,
                           ),
                       ],
                     ),
@@ -431,68 +447,68 @@ class _FleetScreenState extends State<FleetScreen> {
                     Expanded(
                       child: rows.isEmpty
                           ? const Center(
-                              child: Text('No se encontraron registros.'),
-                            )
+                        child: Text('No se encontraron registros.'),
+                      )
                           : LayoutBuilder(
-                              builder: (context, size) => size.maxWidth < 900
-                                  ? ListView(
-                                      children: rows
-                                          .map(
-                                            (r) => Card(
-                                              child: ListTile(
-                                                title: Text(r.title),
-                                                subtitle: Text(
-                                                  '${r.info}\n${r.status}\n${r.next}',
-                                                ),
-                                                onTap: r.open,
-                                              ),
-                                            ),
-                                          )
-                                          .toList(),
-                                    )
-                                  : SingleChildScrollView(
-                                      child: SingleChildScrollView(
-                                        scrollDirection: Axis.horizontal,
-                                        child: DataTable(
-                                          columns:
-                                              [
-                                                    teams ? 'Equipo' : 'Placa',
-                                                    teams
-                                                        ? 'Tripulación'
-                                                        : 'Tipo / capacidad',
-                                                    'Estado',
-                                                    'Asignación',
-                                                  ]
-                                                  .map(
-                                                    (s) => DataColumn(
-                                                      label: Text(s),
-                                                    ),
-                                                  )
-                                                  .toList(),
-                                          rows: rows
-                                              .map(
-                                                (r) => DataRow(
-                                                  cells:
-                                                      [
-                                                            r.title,
-                                                            r.info,
-                                                            r.status,
-                                                            r.next,
-                                                          ]
-                                                          .map(
-                                                            (s) => DataCell(
-                                                              Text(s),
-                                                              onTap: r.open,
-                                                            ),
-                                                          )
-                                                          .toList(),
-                                                ),
-                                              )
-                                              .toList(),
-                                        ),
-                                      ),
-                                    ),
+                        builder: (context, size) => size.maxWidth < 900
+                            ? ListView(
+                          children: rows
+                              .map(
+                                (r) => Card(
+                              child: ListTile(
+                                title: Text(r.title),
+                                subtitle: Text(
+                                  '${r.info}\n${r.status}\n${r.next}',
+                                ),
+                                onTap: r.open,
+                              ),
                             ),
+                          )
+                              .toList(),
+                        )
+                            : SingleChildScrollView(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: DataTable(
+                              columns:
+                              [
+                                teams ? 'Equipo' : 'Placa',
+                                teams
+                                    ? 'Tripulación'
+                                    : 'Tipo / capacidad',
+                                'Estado',
+                                'Asignación',
+                              ]
+                                  .map(
+                                    (s) => DataColumn(
+                                  label: Text(s),
+                                ),
+                              )
+                                  .toList(),
+                              rows: rows
+                                  .map(
+                                    (r) => DataRow(
+                                  cells:
+                                  [
+                                    r.title,
+                                    r.info,
+                                    r.status,
+                                    r.next,
+                                  ]
+                                      .map(
+                                        (s) => DataCell(
+                                      Text(s),
+                                      onTap: r.open,
+                                    ),
+                                  )
+                                      .toList(),
+                                ),
+                              )
+                                  .toList(),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),

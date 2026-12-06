@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
 
 import '../../clients/presentation/clients_screen.dart';
-import '../../incidents/presentation/incidents_screen.dart';
 import '../../iam/domain/user.dart';
 import '../../iam/domain/company_access.dart';
 import '../../iam/data/company_members_repository.dart';
-import '../../iam/presentation/user_management_screen.dart';
-import '../../fleet/presentation/fleet_screen.dart';
 import '../../iam/domain/account_session.dart';
+import '../../iam/presentation/user_management_screen.dart';
 import '../../iam/presentation/sign_out.dart';
+import '../../fleet/presentation/fleet_screen.dart';
+import '../../routes/app_routes.dart';
 import '../../routes/presentation/routes_screen.dart';
+import '../../routes/presentation/incidents_screen.dart';
 import '../../shared/theme/app_colors.dart';
 import '../../shared/widgets/rutana_app_bar.dart';
 import '../../shared/widgets/rutana_logo.dart';
@@ -39,20 +40,22 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selected = 0;
 
-  void _signOut() => confirmSignOut(context);
+  Future<void> _signOut() async {
+    await confirmSignOut(context);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final routeUser = ModalRoute.of(context)?.settings.arguments as User?;
-    final option = menuOptions[_selected];
-
     return ListenableBuilder(
       listenable: Listenable.merge([
-        AccountSession.instance.changes,
         CompanyMembersRepository.instance.revision,
+        AccountSession.instance.changes,
       ]),
       builder: (context, _) {
-        final user = AccountSession.instance.user ?? routeUser;
+        final user =
+            AccountSession.instance.user ??
+            ModalRoute.of(context)?.settings.arguments as User?;
+        final option = menuOptions[_selected];
         if (user != null && CompanyAccess.accessRemoved(user)) {
           return Scaffold(
             appBar: const RutanaAppBar(title: 'Qoritech'),
@@ -71,7 +74,16 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         }
         return Scaffold(
-          appBar: RutanaAppBar(title: option.title),
+          appBar: RutanaAppBar(
+            title: option.title,
+            onProfileTap: user == null
+                ? null
+                : () => Navigator.pushNamed(
+                    context,
+                    AppRoutes.profile,
+                    arguments: user,
+                  ),
+          ),
           drawer: _buildDrawer(user),
           body: _selected == 0
               ? _buildDashboard(user)
@@ -83,15 +95,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ? ClientsScreen(user: user)
               : _selected == 4
               ? UserManagementScreen(user: user)
-              : IncidentsScreen(
-                  user: user,
-                  openTrip: (context, user, trip) => Navigator.push<void>(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => TripDetail(user: user, trip: trip),
-                    ),
-                  ),
-                ),
+              : _selected == 5
+              ? IncidentsScreen(user: user)
+              : _buildComingSoon(option),
         );
       },
     );
@@ -236,6 +242,19 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildComingSoon(MenuOption option) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(option.icon, size: 64, color: AppColors.gray),
+          const SizedBox(height: 16),
+          const Text('Coming soon', style: TextStyle(fontSize: 22)),
+        ],
+      ),
     );
   }
 }

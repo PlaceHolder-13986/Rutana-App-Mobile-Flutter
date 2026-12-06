@@ -6,23 +6,25 @@ class AccountSession {
   AccountSession._();
 
   static final instance = AccountSession._();
+  final changes = ValueNotifier<int>(0);
+  User? _user;
 
-  final _user = ValueNotifier<User?>(null);
+  User? get user => _user;
 
-  ValueListenable<User?> get changes => _user;
-  User? get user => _user.value;
+  void start(User user) {
+    _user = user;
+    changes.value++;
+  }
 
-  void start(User user) => _user.value = user;
-
-  bool update(User previous, User updated) {
-    if (!identical(user, previous)) return false;
-    _user.value = updated;
+  bool update(User expected, User updated) {
+    if (!identical(_user, expected)) return false;
+    _user = updated;
+    changes.value++;
     return true;
   }
 
-  void end() => _user.value = null;
-}
-
-class AccountSessionExpired implements Exception {
-  const AccountSessionExpired();
+  void end() {
+    _user = null;
+    changes.value++;
+  }
 }

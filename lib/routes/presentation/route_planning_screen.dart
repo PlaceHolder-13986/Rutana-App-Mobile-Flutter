@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../shared/widgets/rutana_app_bar.dart';
-
 import '../../clients/presentation/clients_screen.dart';
 import '../../fleet/data/fleet_repository.dart';
 import '../../iam/data/company_members_repository.dart';
@@ -34,7 +32,7 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
   final _locationRepo = ClientLocationRepository.instance;
   final _fleetRepo = FleetRepository.instance;
   final _members = CompanyMembersRepository.instance;
-  late Future<void> _staffLoad;
+  late Future<void> _catalogLoad;
 
   final _nameController = TextEditingController();
   final _originController = TextEditingController();
@@ -47,21 +45,13 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _trip = widget.trip.copy();
-    _staffLoad = _members.refresh(widget.user);
+    _catalogLoad = _loadTeamCatalogs();
 
-    _nameController.text = _trip.name.isEmpty
-        ? 'Ruta de Distribución'
-        : _trip.name;
-    _originController.text = _trip.origin.isEmpty
-        ? 'Almacén Principal'
-        : _trip.origin;
-    _trip.departure ??= DateTime.now().add(const Duration(hours: 4));
-
-    if (_trip.stops.isEmpty) {
+    _nameController.text = _trip.name == 'Nueva ruta' ? '' : _trip.name;
+    _originController.text = _trip.origin;
+    if (_trip.stops.isEmpty && _trip.selectedLocations.isNotEmpty) {
       _trip.stops = _trip.selectedLocations
-          .map(
-            (site) => Stop.fromLocation(site, [Cargo('Entregas / Carga', 10)]),
-          )
+          .map((site) => Stop.fromLocation(site, <Cargo>[]))
           .toList();
     }
     _trip.selectedLocations.clear();
@@ -80,11 +70,20 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
     _trip.origin = _originController.text.trim();
   }
 
-  void _saveDraft() {
+  Future<void> _loadTeamCatalogs() async {
+    await Future.wait([
+      _members.refresh(widget.user),
+      _fleetRepo.refreshVehicles(widget.user),
+      _fleetRepo.refreshCrews(widget.user),
+    ]);
+  }
+
+  Future<void> _saveDraft() async {
     _syncTripHeaderFields();
     setState(() => _isSaving = true);
     try {
-      TripRepository.instance.save(widget.user, _trip);
+      await TripRepository.instance.save(widget.user, _trip);
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Borrador guardado correctamente.'),
@@ -93,13 +92,13 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
       );
       Navigator.pop(context, true);
     } catch (e) {
-      _showAlert('Error al guardar borrador', e.toString());
+      if (mounted) _showAlert('Error al guardar borrador', e.toString());
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
   }
 
-  void _publishRoute() {
+  Future<void> _publishRoute() async {
     _syncTripHeaderFields();
     setState(() => _isSaving = true);
 
@@ -113,7 +112,8 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
     }
 
     try {
-      TripRepository.instance.publishFromPlanning(widget.user, _trip);
+      await TripRepository.instance.publishFromPlanning(widget.user, _trip);
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -124,10 +124,12 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
       );
       Navigator.pop(context, true);
     } catch (e) {
-      _showAlert(
-        'Aviso de publicación',
-        e.toString().replaceAll('StateError: ', ''),
-      );
+      if (mounted) {
+        _showAlert(
+          'Aviso de publicación',
+          e.toString().replaceAll('StateError: ', ''),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -169,9 +171,9 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
     final sites = clientId == null
         ? <ClientLocation>[]
         : _locationRepo
-              .sites(widget.user, clientId)
-              .where((s) => s.isActive)
-              .toList();
+        .sites(widget.user, clientId)
+        .where((s) => s.isActive)
+        .toList();
     final siteId = sites.any((s) => s.id == _siteId) ? _siteId : null;
     final site = siteId == null
         ? null
@@ -202,9 +204,9 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
               onChanged: clients.isEmpty
                   ? null
                   : (value) => setState(() {
-                      _clientId = value;
-                      _siteId = null;
-                    }),
+                _clientId = value;
+                _siteId = null;
+              }),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
@@ -247,21 +249,21 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
                   onPressed: site == null
                       ? null
                       : () => setState(() {
-                          _trip.stops.add(
-                            Stop.fromLocation(site, [
-                              Cargo('Carga / Producto', 1),
-                            ]),
-                          );
-                        }),
+                    _trip.stops.add(
+                      Stop.fromLocation(site, [
+                        Cargo('Carga / Producto', 1),
+                      ]),
+                    );
+                  }),
                   child: const Text('Añadir parada'),
                 ),
                 OutlinedButton(
                   onPressed: site == null
                       ? null
                       : () => setState(() {
-                          _trip.originLocation = site;
-                          _originController.text = site.address;
-                        }),
+                    _trip.originLocation = site;
+                    _originController.text = site.address;
+                  }),
                   child: const Text('Usar como origen'),
                 ),
                 TextButton(
@@ -330,7 +332,16 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
           'Route ${_trip.id}',
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
-        actions: const [ProfileAction()],
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.person_outline),
+            onPressed: () {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Perfil de usuario')),
+              );
+            },
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -405,19 +416,19 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
                           ),
                           child: _isSaving
                               ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                            ),
+                          )
                               : const Text(
-                                  'Publish route',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
-                                  ),
-                                ),
+                            'Publish route',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -469,7 +480,6 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
                   controller: _nameController,
                   decoration: const InputDecoration(
                     labelText: 'Route name',
-                    hintText: 'Ej. Ate - Callao - Ventanilla',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -659,11 +669,11 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
                     onPressed: index == 0
                         ? null
                         : () {
-                            setState(() {
-                              final item = _trip.stops.removeAt(index);
-                              _trip.stops.insert(index - 1, item);
-                            });
-                          },
+                      setState(() {
+                        final item = _trip.stops.removeAt(index);
+                        _trip.stops.insert(index - 1, item);
+                      });
+                    },
                   ),
                   IconButton(
                     icon: const Icon(Icons.delete_outline, size: 20),
@@ -782,7 +792,7 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
   // TAB 2: TEAM
   // ---------------------------------------------------------------------------
   Widget _buildTeamTab() => FutureBuilder<void>(
-    future: _staffLoad,
+    future: _catalogLoad,
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
         return const Center(child: CircularProgressIndicator());
@@ -791,9 +801,9 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
         return Center(
           child: TextButton(
             onPressed: () {
-              final future = _members.refresh(widget.user);
+              final future = _loadTeamCatalogs();
               setState(() {
-                _staffLoad = future;
+                _catalogLoad = future;
               });
             },
             child: const Text('No se pudo cargar el personal. Reintentar'),
@@ -814,11 +824,13 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
         .vehicles(user)
         .where((v) => v.status == VehicleStatus.enabled)
         .toList();
-    final vehiclePlate = vehicles.isEmpty ? null : vehicles.first.plate;
+    final selectedVehicle = vehicles
+        .where((vehicle) => vehicle.id == _trip.vehicleId)
+        .firstOrNull;
     final drivers = _members.eligible(user, CompanyRole.driver);
     final selectedDriver =
-        _trip.assignedTeam == null &&
-            drivers.any((m) => m.email == _trip.driver)
+    _trip.assignedTeam == null &&
+        drivers.any((m) => m.email == _trip.driver)
         ? _trip.driver
         : null;
     String staff(String email, CompanyRole role) =>
@@ -839,10 +851,39 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
           ),
           const SizedBox(height: 12),
 
-          if (vehiclePlate == null)
+          if (vehicles.isEmpty)
             const Text('No hay vehículos habilitados para asignar.'),
           DropdownButtonFormField<String>(
-            key: ValueKey(selectedDriver),
+            key: ValueKey('route-vehicle-${selectedVehicle?.id ?? 'none'}'),
+            initialValue: selectedVehicle?.id,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Vehículo de la ruta'),
+            items: [
+              for (final vehicle in vehicles)
+                DropdownMenuItem(
+                  value: vehicle.id,
+                  child: Text(
+                    '${vehicle.plate} · ${vehicle.capacity} kg',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: vehicles.isEmpty
+                ? null
+                : (id) {
+              if (id == null) return;
+              final vehicle = vehicles
+                  .where((item) => item.id == id)
+                  .firstOrNull;
+              if (vehicle == null) return;
+              setState(() {
+                _trip.vehicleId = vehicle.id;
+                _trip.plate = vehicle.plate;
+              });
+            },
+          ),
+          DropdownButtonFormField<String>(
+            key: ValueKey('route-driver-${selectedDriver ?? 'none'}'),
             initialValue: selectedDriver,
             isExpanded: true,
             decoration: const InputDecoration(
@@ -858,13 +899,12 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
                   ),
                 ),
             ],
-            onChanged: vehiclePlate == null || drivers.isEmpty
+            onChanged: vehicles.isEmpty || drivers.isEmpty
                 ? null
                 : (value) => setState(() {
-                    _trip.assignedTeam = null;
-                    _trip.driver = value!;
-                    _trip.plate = vehiclePlate;
-                  }),
+              _trip.assignedTeam = null;
+              _trip.driver = value!;
+            }),
           ),
           const SizedBox(height: 12),
           if (crews.isEmpty)
@@ -913,7 +953,7 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                vehiclePlate ?? 'Sin vehículo',
+                                selectedVehicle?.plate ?? 'Selecciona vehículo',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 16,
@@ -925,15 +965,14 @@ class _RoutePlanningScreenState extends State<RoutePlanningScreen>
                           SizedBox(
                             height: 36,
                             child: ElevatedButton(
-                              onPressed: vehiclePlate == null
+                              onPressed: vehicles.isEmpty
                                   ? null
                                   : () {
-                                      setState(() {
-                                        _trip.assignedTeam = crew;
-                                        _trip.driver = crew.driver;
-                                        _trip.plate = vehiclePlate;
-                                      });
-                                    },
+                                setState(() {
+                                  _trip.assignedTeam = crew;
+                                  _trip.driver = crew.driver;
+                                });
+                              },
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: isSelected
                                     ? AppColors.navyDark

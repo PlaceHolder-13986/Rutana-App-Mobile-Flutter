@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../routes/app_routes.dart';
+import '../data/user_repository.dart';
 import '../domain/account_session.dart';
 
 Future<void> confirmSignOut(BuildContext context) async {
@@ -26,6 +27,18 @@ Future<void> confirmSignOut(BuildContext context) async {
   if (!context.mounted || confirmed != true || !identical(session.user, user)) {
     return;
   }
+  try {
+    await UserRepository().signOut();
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo cerrar la sesión: $error')),
+      );
+    }
+    return;
+  }
   session.end();
-  Navigator.pushNamedAndRemoveUntil(context, AppRoutes.login, (_) => false);
+  if (context.mounted) {
+    Navigator.pushNamedAndRemoveUntil(context, AppRoutes.login, (_) => false);
+  }
 }
