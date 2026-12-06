@@ -18,7 +18,7 @@ class ApiClient {
 
   static final instance = ApiClient._();
   static const _tokenKey = 'rutana.access_token';
-  static const _defaultBaseUrl = 'http://10.0.2.2:5200';
+  static const _defaultBaseUrl = 'https://rutana-api.onrender.com';
 
   static const _storage = FlutterSecureStorage();
   final _client = http.Client();
